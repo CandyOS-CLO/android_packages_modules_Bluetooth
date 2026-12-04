@@ -69,7 +69,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Process;
 import android.os.SystemProperties;
+import android.os.UserHandle;
+import android.os.UserManager;
 import android.platform.test.annotations.DisableFlags;
 import android.platform.test.annotations.EnableFlags;
 import android.platform.test.annotations.RequiresFlagsDisabled;
@@ -136,6 +139,7 @@ public class HeadsetStateMachineTest {
     @Mock private RemoteDevices mRemoteDevices;
     @Mock private Resources mResources;
     @Mock private SilenceDeviceManager mSilenceDeviceManager;
+    @Mock private UserManager mUserManager;
 
     private static final String TEST_PHONE_NUMBER = "1234567890";
     private static final int MAX_RETRY_DISCONNECT_AUDIO = 3;
@@ -186,6 +190,11 @@ public class HeadsetStateMachineTest {
         doReturn(CONNECTION_POLICY_ALLOWED).when(mHeadsetService).getConnectionPolicy(any());
         doReturn(true).when(mHeadsetService).okToAcceptConnection(any(), anyBoolean());
         doReturn(SUCCESS).when(mHeadsetService).isScoAcceptable(any());
+
+        doReturn(mUserManager).when(mHeadsetService).getSystemService(UserManager.class);
+        doReturn(List.of(Process.myUserHandle()))
+                .when(mUserManager)
+                .getUserHandles(anyBoolean());
 
         mInOrder = inOrder(mHeadsetService, mNativeInterface, mStorage);
 
@@ -1792,12 +1801,29 @@ public class HeadsetStateMachineTest {
                         any());
     }
 
+    /**
+     * Verify a broadcast sent via the user-aware {@code sendBroadcastAsUser} path used by
+     * {@code broadcastAudioState()} and {@code broadcastConnectionState()} for CR 4633840's
+     * targeted multi-user/app-clone routing fix.
+     */
+    @SafeVarargs
+    private void verifyUserAwareIntentSent(Matcher<Intent>... matchers) {
+        mInOrder.verify(mHeadsetService)
+                .sendBroadcastAsUser(
+                        MockitoHamcrest.argThat(AllOf.allOf(matchers)),
+                        any(UserHandle.class),
+                        eq(BLUETOOTH_CONNECT),
+                        any());
+    }
+
     private void verifyNoIntentSent() {
         mInOrder.verify(mHeadsetService, never()).sendBroadcast(any(), any(), any());
+        mInOrder.verify(mHeadsetService, never())
+                .sendBroadcastAsUser(any(), any(), any(), any());
     }
 
     private void verifyConnectionStateIntent(int oldState, int newState) {
-        verifyIntentSent(
+        verifyUserAwareIntentSent(
                 hasAction(ACTION_CONNECTION_STATE_CHANGED),
                 hasExtra(BluetoothDevice.EXTRA_DEVICE, mDevice),
                 hasExtra(EXTRA_STATE, newState),
@@ -1806,7 +1832,7 @@ public class HeadsetStateMachineTest {
     }
 
     private void verifyAudioStateIntent(int oldState, int newState) {
-        verifyIntentSent(
+        verifyUserAwareIntentSent(
                 hasAction(ACTION_AUDIO_STATE_CHANGED),
                 hasExtra(BluetoothDevice.EXTRA_DEVICE, mDevice),
                 hasExtra(EXTRA_STATE, newState),

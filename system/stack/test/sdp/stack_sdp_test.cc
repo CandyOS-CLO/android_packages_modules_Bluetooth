@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <base/bind.h>
 #include <frameworks/proto_logging/stats/enums/bluetooth/enums.pb.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -21,6 +22,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <vector>
 
 #include "bta/ag/bta_ag_int.h"
 #include "bta/sys/bta_sys.h"
@@ -110,7 +113,8 @@ TEST_F(StackSdpInitTest, sdp_service_search_request) {
                               uint16_t /* sec_level */) -> uint16_t {
             return L2CA_ConnectReqWithSecurity_cid;
           }));
-  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(_)).WillOnce(Return(true));
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(L2CA_ConnectReqWithSecurity_cid))
+          .WillOnce(Return(true));
 
   EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DataWrite(_, _))
           .WillOnce(Invoke([](uint16_t /* cid */, BT_HDR* p_data) -> tL2CAP_DW_RESULT {
@@ -130,7 +134,9 @@ TEST_F(StackSdpInitTest, sdp_service_search_request) {
   ASSERT_EQ(p_ccb->con_state, tSDP_STATE::CONNECTED);
 
   sdp_disconnect(p_ccb, tSDP_STATUS::SDP_SUCCESS);
-  sdp_cb.reg_info.pL2CA_DisconnectCfm_Cb(p_ccb->connection_id, 0);
+  ASSERT_EQ(p_ccb->connection_id, cid);
+  ASSERT_NE(p_ccb->con_state, tSDP_STATE::IDLE);
+  sdp_cb.reg_info.pL2CA_DisconnectCfm_Cb(cid, 0);
 
   ASSERT_EQ(p_ccb->con_state, tSDP_STATE::IDLE);
 }
@@ -160,7 +166,8 @@ TEST_F(StackSdpInitTest, sdp_service_search_request_queuing) {
             return tL2CAP_DW_RESULT::SUCCESS;
           }));
 
-  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(_)).WillOnce(Return(true));
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(L2CA_ConnectReqWithSecurity_cid))
+          .WillOnce(Return(true));
 
   ASSERT_TRUE(SDP_ServiceSearchRequest(addr, sdp_db, nullptr));
   const int cid = L2CA_ConnectReqWithSecurity_cid;
@@ -237,6 +244,250 @@ TEST_F(StackSdpInitTest, sdp_service_search_request_queuing_race_condition) {
   sdp_disconnect(p_ccb2, tSDP_STATUS::SDP_SUCCESS);
 }
 
+namespace {
+
+// Exercise teardown with the real CCB allocator, API, and release logic.
+class StackSdpTeardownTest : public StackSdpInitTest {
+protected:
+  static constexpr uint16_t kCid = 0x0040;
+
+  void SetUp() override {
+    StackSdpInitTest::SetUp();
+    EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_ConnectReqWithSecurity(_, addr, _))
+            .WillOnce(Return(kCid));
+    ASSERT_TRUE(SDP_InitDiscoveryDb(sdp_db, BT_DEFAULT_BUFFER_SIZE, 0, nullptr, 0, nullptr));
+    ASSERT_TRUE(SDP_ServiceSearchRequest(addr, sdp_db, nullptr));
+    active_ = sdpu_find_ccb_by_cid(kCid);
+    ASSERT_NE(active_, nullptr);
+    active_->con_state = tSDP_STATE::CONNECTED;
+    active_->complete_callback = base::BindRepeating(
+            [](std::function<void(tSDP_RESULT)>* callback, const RawAddress& peer,
+               tSDP_RESULT result) {
+              EXPECT_EQ(peer, addr);
+              (*callback)(result);
+            },
+            &on_complete_);
+    on_complete_ = [this](tSDP_RESULT result) {
+      EXPECT_EQ(result, tSDP_STATUS::SDP_SUCCESS);
+      ++completions_;
+    };
+  }
+
+  void TearDown() override {
+    for (auto* database : databases_) {
+      osi_free(database);
+    }
+    StackSdpInitTest::TearDown();
+  }
+
+  tCONN_CB* QueueRequest() {
+    auto* database = static_cast<tSDP_DISCOVERY_DB*>(osi_calloc(BT_DEFAULT_BUFFER_SIZE));
+    databases_.push_back(database);
+    EXPECT_TRUE(SDP_InitDiscoveryDb(database, BT_DEFAULT_BUFFER_SIZE, 0, nullptr, 0, nullptr));
+    EXPECT_TRUE(SDP_ServiceSearchRequest(addr, database, nullptr));
+    return sdpu_find_ccb_by_db(database);
+  }
+
+  void ExpectReleased(const tCONN_CB& ccb) {
+    EXPECT_EQ(ccb.con_state, tSDP_STATE::IDLE);
+    EXPECT_EQ(ccb.connection_id, 0);
+    EXPECT_EQ(ccb.p_cb, nullptr);
+    EXPECT_FALSE(ccb.complete_callback);
+    EXPECT_EQ(ccb.rsp_list, nullptr);
+  }
+
+  tCONN_CB* active_ = nullptr;
+  int completions_ = 0;
+  std::function<void(tSDP_RESULT)> on_complete_;
+  std::vector<tSDP_DISCOVERY_DB*> databases_;
+};
+
+}  // namespace
+
+TEST_F(StackSdpTeardownTest, close_original_cid_before_completion) {
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_EQ(completions_, 0);
+  EXPECT_EQ(sdpu_find_ccb_by_cid(kCid), active_);
+  EXPECT_EQ(active_->con_state, tSDP_STATE::DISCONNECTING);
+
+  // Repeated cleanup must leave the pending close and its success result intact.
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_TRUE(SDP_CancelServiceSearch(sdp_db));
+  sdp_conn_timer_timeout(active_);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+  ExpectReleased(*active_);
+
+  // A duplicate event for the old CID must not affect a reused slot on another CID.
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_ConnectReqWithSecurity(_, addr, _))
+          .WillOnce(Return(kCid + 1));
+  tCONN_CB* next = QueueRequest();
+  ASSERT_EQ(next, active_);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(next->connection_id, kCid + 1);
+  EXPECT_EQ(next->con_state, tSDP_STATE::CONN_SETUP);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, pending_handoff_completes_before_data_write) {
+  tCONN_CB* pending = QueueRequest();
+  ASSERT_NE(pending, nullptr);
+  on_complete_ = [this, pending](tSDP_RESULT result) {
+    EXPECT_EQ(result, tSDP_STATUS::SDP_SUCCESS);
+    EXPECT_EQ(pending->con_state, tSDP_STATE::CONN_PEND);
+    EXPECT_EQ(active_->connection_id, kCid);
+    ++completions_;
+    // Canceling the request whose completion is running must not release its slot.
+    EXPECT_TRUE(SDP_CancelServiceSearch(sdp_db));
+    tCONN_CB* added = QueueRequest();
+    ASSERT_NE(added, nullptr);
+    EXPECT_NE(added, active_);
+    EXPECT_EQ(added->connection_id, kCid);
+    EXPECT_EQ(added->con_state, tSDP_STATE::CONN_PEND);
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(_)).Times(0);
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DataWrite(kCid, _))
+          .WillOnce(Invoke([this](uint16_t, BT_HDR* data) {
+            EXPECT_EQ(completions_, 1);
+            ExpectReleased(*active_);
+            osi_free(data);
+            return tL2CAP_DW_RESULT::SUCCESS;
+          }));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_EQ(completions_, 1);
+  EXPECT_EQ(sdpu_find_ccb_by_cid(kCid), pending);
+  EXPECT_EQ(pending->con_state, tSDP_STATE::CONNECTED);
+}
+
+TEST_F(StackSdpTeardownTest, callback_cancels_last_pending_request) {
+  tCONN_CB* pending = QueueRequest();
+  ASSERT_NE(pending, nullptr);
+  int cancelled = 0;
+  pending->complete_callback = base::BindRepeating(
+          [](int* count, const RawAddress&, tSDP_RESULT result) {
+            EXPECT_EQ(result, tSDP_STATUS::SDP_CANCEL);
+            ++*count;
+          },
+          &cancelled);
+  on_complete_ = [this, pending](tSDP_RESULT result) {
+    EXPECT_EQ(result, tSDP_STATUS::SDP_SUCCESS);
+    ++completions_;
+    EXPECT_TRUE(SDP_CancelServiceSearch(pending->p_db));
+    ExpectReleased(*pending);
+    EXPECT_EQ(active_->connection_id, kCid);
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DataWrite(_, _)).Times(0);
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_EQ(completions_, 1);
+  EXPECT_EQ(active_->connection_id, kCid);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+  EXPECT_EQ(cancelled, 1);
+  ExpectReleased(*active_);
+}
+
+TEST_F(StackSdpTeardownTest, rejected_disconnect_completes_and_clears_identity) {
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(false));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_EQ(completions_, 1);
+  ExpectReleased(*active_);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, cancel_queued_request_while_channel_is_closing) {
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  tCONN_CB* pending = QueueRequest();
+  ASSERT_NE(pending, nullptr);
+  EXPECT_EQ(pending->con_state, tSDP_STATE::CONN_PEND);
+  EXPECT_TRUE(SDP_CancelServiceSearch(pending->p_db));
+  ExpectReleased(*pending);
+  EXPECT_EQ(active_->connection_id, kCid);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  ExpectReleased(*active_);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, rejected_cancel_completes_active_and_pending_requests) {
+  tCONN_CB* pending = QueueRequest();
+  ASSERT_NE(pending, nullptr);
+  on_complete_ = [this](tSDP_RESULT result) {
+    EXPECT_EQ(result, tSDP_STATUS::SDP_CANCEL);
+    EXPECT_EQ(active_->disc_state, SDP_DISC_WAIT_CANCEL);
+    ++completions_;
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(false));
+  EXPECT_TRUE(SDP_CancelServiceSearch(sdp_db));
+  ExpectReleased(*active_);
+  ExpectReleased(*pending);
+  EXPECT_EQ(completions_, 1);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, rejected_pending_cancel_during_setup_clears_channel_owners) {
+  active_->con_state = tSDP_STATE::CONN_SETUP;
+  tCONN_CB* pending = QueueRequest();
+  ASSERT_NE(pending, nullptr);
+  on_complete_ = [this](tSDP_RESULT result) {
+    EXPECT_EQ(result, tSDP_STATUS::SDP_CONN_FAILED);
+    ++completions_;
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(false));
+  EXPECT_TRUE(SDP_CancelServiceSearch(pending->p_db));
+  ExpectReleased(*active_);
+  ExpectReleased(*pending);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, remote_close_during_local_close_completes_once) {
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  l2cap_callbacks.pL2CA_DisconnectInd_Cb(kCid, true);
+  ExpectReleased(*active_);
+  EXPECT_EQ(completions_, 1);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, timeout_then_late_close_completes_once) {
+  on_complete_ = [this](tSDP_RESULT result) {
+    EXPECT_EQ(result, tSDP_STATUS::SDP_CONN_FAILED);
+    ++completions_;
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_conn_timer_timeout(active_);
+  ExpectReleased(*active_);
+  EXPECT_EQ(completions_, 1);
+  sdp_conn_timer_timeout(active_);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(completions_, 1);
+}
+
+TEST_F(StackSdpTeardownTest, function_callback_is_consumed_before_reentry) {
+  static int callbacks;
+  callbacks = 0;
+  active_->p_cb = [](const RawAddress& peer, tSDP_RESULT result) {
+    EXPECT_EQ(peer, addr);
+    EXPECT_EQ(result, tSDP_STATUS::SDP_SUCCESS);
+    ++callbacks;
+    EXPECT_TRUE(SDP_CancelServiceSearch(sdp_db));
+  };
+  EXPECT_CALL(mock_stack_l2cap_interface_, L2CA_DisconnectReq(kCid)).WillOnce(Return(true));
+  sdp_disconnect(active_, tSDP_STATUS::SDP_SUCCESS);
+  EXPECT_EQ(callbacks, 0);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  ExpectReleased(*active_);
+  EXPECT_EQ(callbacks, 1);
+  // The function callback takes precedence; the alternate callback is also cleared.
+  EXPECT_EQ(completions_, 0);
+  l2cap_callbacks.pL2CA_DisconnectCfm_Cb(kCid, 0);
+  EXPECT_EQ(callbacks, 1);
+}
+
 TEST_F(StackSdpInitTest, sdp_disc_wait_text) {
   std::vector<std::pair<tSDP_DISC_WAIT, std::string>> states = {
           std::make_pair(SDP_DISC_WAIT_CONN, "SDP_DISC_WAIT_CONN"),
@@ -261,6 +512,8 @@ TEST_F(StackSdpInitTest, sdp_state_text) {
           std::make_pair(tSDP_STATE::CFG_SETUP, "tSDP_STATE::CFG_SETUP(0x2)"),
           std::make_pair(tSDP_STATE::CONNECTED, "tSDP_STATE::CONNECTED(0x3)"),
           std::make_pair(tSDP_STATE::CONN_PEND, "tSDP_STATE::CONN_PEND(0x4)"),
+          std::make_pair(tSDP_STATE::COMPLETING, "tSDP_STATE::COMPLETING(0x5)"),
+          std::make_pair(tSDP_STATE::DISCONNECTING, "tSDP_STATE::DISCONNECTING(0x6)"),
   };
   for (const auto& state : states) {
     ASSERT_STREQ(state.second.c_str(), sdp_state_text(state.first).c_str());

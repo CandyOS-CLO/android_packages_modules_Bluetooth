@@ -5307,6 +5307,24 @@ public class BassClientService extends ConnectableProfile {
         return true;
     }
 
+    /**
+     * Check if the sink failed to synchronize to the BIG of the given broadcast, i.e. its receive
+     * state reports the failed to sync to BIG value. This happens when the BIG is terminated by the
+     * host while the sink is still synchronizing to it. Such sink was not paused by the user, so it
+     * has to be resumed even if no channel was marked as selected yet.
+     */
+    private boolean hasFailedToSyncToBig(BluetoothDevice sink, int broadcastId) {
+        BassClientStateMachine sm = mStateMachines.get(sink);
+        if (sm == null) {
+            return false;
+        }
+
+        return sm.getAllSources().stream()
+                .filter(e -> e.getBroadcastId() == broadcastId)
+                .flatMap(e -> e.getBisSyncState().stream())
+                .anyMatch(s -> s == BassConstants.BCAST_RCVR_STATE_BIS_SYNC_FAILED_SYNC_TO_BIG);
+    }
+
     /** Request receivers to resume all broadcast source synchronization */
     public void resumeReceiversSourceSynchronization() {
         resumeReceiversSourceSynchronization(LeAudioConstants.INVALID_BROADCAST_ID);
@@ -5359,7 +5377,8 @@ public class BassClientService extends ConnectableProfile {
 
                 if (Flags.leaudioBroadcastStopBigMonitoringBasedOnBisSync()
                         && !isAnyChannelSelected(metadata)
-                        && !mSinksToRestoreFromPeer.contains(sink)) {
+                        && !mSinksToRestoreFromPeer.contains(sink)
+                        && !hasFailedToSyncToBig(sink, broadcastId)) {
                     Log.d(TAG, "resumeReceiversSourceSynchronization: paused by user");
                     continue;
                 }

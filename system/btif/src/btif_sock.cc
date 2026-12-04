@@ -61,6 +61,7 @@ static BtStatus btsock_control_req(uint8_t dlci, const RawAddress& bd_addr, uint
 
 static void btsock_signaled(int fd, int type, int flags, uint32_t user_id);
 static BtStatus btsock_disconnect_all(RawAddress bd_addr);
+static BtStatus btsock_set_le_coc_mps(int app_uid, int mps);
 
 static std::atomic_int thread_handle{-1};
 static thread_t* thread;
@@ -70,6 +71,7 @@ const btsock_interface_t* btif_sock_get_interface(void) {
           sizeof(interface),  btsock_listen,
           btsock_connect,     btsock_request_max_tx_data_length,
           btsock_control_req, btsock_disconnect_all,
+          btsock_set_le_coc_mps,
   };
 
   return &interface;
@@ -298,4 +300,8 @@ static BtStatus btsock_disconnect_all(RawAddress bd_addr) {
     return l2cap_status;
   }
   return rfc_status;
+}
+
+static BtStatus btsock_set_le_coc_mps(int app_uid, int mps) {
+  return btsock_l2cap_set_le_coc_mps(app_uid, mps);
 }

@@ -23,6 +23,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -262,6 +263,21 @@ struct AclScheduler::impl {
       log::warn("Scheduler stopped, not enqueuing RemoteNameRequest.");
       return;
     }
+    // Fast path: an RNR to a device that already has an established ACL connection does not
+    // need the controller's paging resource, so it must not be starved behind an unrelated
+    // outgoing operation that IS using that resource (e.g. an ACL Create Connection to a
+    // different device). Dispatch immediately, tracked separately from outgoing_entry_/
+    // pending_outgoing_operations_ since it never contends for either.
+    if (is_already_connected_ && is_already_connected_(address) &&
+        !in_flight_connected_rnrs_.contains(address)) {
+      log::info(
+              "RNR target {} already has an ACL connection - dispatching immediately, bypassing "
+              "queue",
+              address);
+      in_flight_connected_rnrs_.insert(address);
+      start_request();
+      return;
+    }
     if ((incoming_connecting_address_set_.find(address) !=
          incoming_connecting_address_set_.end()) &&
         !outgoing_entry_.has_value()) {
@@ -280,7 +296,14 @@ struct AclScheduler::impl {
     }
   }
 
-  void ReportRemoteNameRequestCompletion(Address /* address */) {
+  void ReportRemoteNameRequestCompletion(Address address) {
+    auto fast_path_it = in_flight_connected_rnrs_.find(address);
+    if (fast_path_it != in_flight_connected_rnrs_.end()) {
+      in_flight_connected_rnrs_.erase(fast_path_it);
+      log::info("Remote name request (already-connected fast path) completed for {}", address);
+      return;
+    }
+
     if (!outgoing_entry_.has_value()) {
       log::error("Remote name request completion reported, but none taking place!");
       return;
@@ -307,6 +330,13 @@ struct AclScheduler::impl {
 
   void CancelRemoteNameRequest(Address address,
                                common::ContextualOnceCallback<void()> cancel_request) {
+    if (in_flight_connected_rnrs_.contains(address)) {
+      // Already dispatched via the fast path (mirrors the "already outgoing" cancel branch
+      // below) - actually cancel at the HCI layer; ReportRemoteNameRequestCompletion will clear
+      // the tracking entry once the cancellation completes.
+      cancel_request();
+      return;
+    }
     auto ok = cancel_outgoing_or_queued_connection(
             [&](auto& entry) {
               auto entry_ptr = std::get_if<RemoteNameRequestQueueEntry>(&entry);
@@ -328,7 +358,12 @@ struct AclScheduler::impl {
     incoming_connecting_address_set_.clear();
     cancelled_outgoing_address_set_.clear();
     deferred_incoming_.clear();
+    in_flight_connected_rnrs_.clear();
     log::info("AclScheduler stopped: state cleared.");
+  }
+
+  void SetConnectionCheckCallback(std::function<bool(Address)> is_already_connected) {
+    is_already_connected_ = std::move(is_already_connected);
   }
 
 private:
@@ -512,6 +547,8 @@ private:
   // incoming when the cancelled outgoing's failed completion arrives (a successful one means our
   // connection won after all, and the pending incoming is dropped).
   std::unordered_set<Address> cancelled_outgoing_address_set_;
+  std::unordered_set<Address> in_flight_connected_rnrs_;
+  std::function<bool(Address)> is_already_connected_;
   bool stopped_ = false;
 
 public:
@@ -591,6 +628,11 @@ void AclScheduler::CancelRemoteNameRequest(Address address,
                                            common::ContextualOnceCallback<void()> cancel_request) {
   pimpl_->handler_->Call(&impl::CancelRemoteNameRequest, common::Unretained(pimpl_.get()), address,
                          std::move(cancel_request));
+}
+
+void AclScheduler::SetConnectionCheckCallback(std::function<bool(Address)> is_already_connected) {
+  pimpl_->handler_->Call(&impl::SetConnectionCheckCallback, common::Unretained(pimpl_.get()),
+                         std::move(is_already_connected));
 }
 
 }  // namespace acl_manager

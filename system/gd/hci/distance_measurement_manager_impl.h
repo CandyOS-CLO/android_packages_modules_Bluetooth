@@ -71,6 +71,9 @@ public:
                                  uint16_t conn_interval) override;
   void SetCsParams(const Address&, uint16_t connection_handle, int mSightType, int mLocationType,
                    int mCsSecurityLevel, int mFrequency, int mDuration) override;
+  bool IsCsSetupInProgress(const Address& address) override;
+  void RegisterCsSetupCompleteCallback(
+          std::function<void(const Address&)> callback) override;
 
 private:
   struct impl;

@@ -192,10 +192,16 @@ public class HeadsetService extends ConnectableProfile {
                   new HeadsetCallState(0, 0, 0, "", 0, "");
 
     //ConcurrentLinkeQueue is used so that it is threadsafe
-     private final ConcurrentLinkedQueue<HeadsetCallState> mDsDaDelayedCallStates =
+    private final ConcurrentLinkedQueue<HeadsetCallState> mDsDaDelayedCallStates =
                              new ConcurrentLinkedQueue<HeadsetCallState>();
-     private boolean mAgClientConnected = false;
-     private boolean mHfClientScoConnected = false;
+    private boolean mAgClientConnected = false;
+    private boolean mHfClientScoConnected = false;
+    private static final String ACTION_BATTERY_STATE_CHANGED =
+                        "android.bluetooth.action.BATTERY_STATE_CHANGED";
+    private static final String EXTRA_BATTERY_STATE =
+                        "android.bluetooth.extra.battery.STATE";
+    private static final String ACTION_ROAMING_STATE_CHANGED =
+                        "android.bluetooth.action.ROAMING_STATE_CHANGED";
     public HeadsetService(
             AdapterService adapterService,
             BluetoothStorageManager storage,
@@ -290,7 +296,9 @@ public class HeadsetService extends ConnectableProfile {
         }
         filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED);
         filter.addAction(BluetoothDevice.ACTION_CONNECTION_ACCESS_REPLY);
-        registerReceiver(mHeadsetReceiver, filter);
+        filter.addAction(ACTION_BATTERY_STATE_CHANGED);
+        filter.addAction(ACTION_ROAMING_STATE_CHANGED);
+        registerReceiver(mHeadsetReceiver, filter, Context.RECEIVER_EXPORTED);
     }
 
     private void initializeDeviceAbsoluteVolumeBehavior(BluetoothDevice device) {
@@ -595,6 +603,22 @@ public class HeadsetService extends ConnectableProfile {
                                 }
                                 stateMachine.sendMessage(
                                         HeadsetStateMachine.INTENT_CONNECTION_ACCESS_REPLY, intent);
+                            }
+                        }
+                        case ACTION_BATTERY_STATE_CHANGED -> {
+                            Log.i(TAG, "Received ACTION_BATTERY_STATE_CHANGED");
+                            if (Utils.isHfpPtsTestMode()) {
+                               int cindBatteryLevel = intent.getIntExtra(EXTRA_BATTERY_STATE, 0);
+                               mSystemInterface.getHeadsetPhoneState().setCindBatteryCharge(
+                                                                            cindBatteryLevel);
+                            }
+                        }
+                        case ACTION_ROAMING_STATE_CHANGED -> {
+                            Log.i(TAG, " Received ACtion_Roaming_STATE_CHANGED ");
+                            if (Utils.isHfpPtsTestMode()) {
+                               doForEachConnectedStateMachine(
+                                        stateMachine -> stateMachine.sendMessage(
+                                        HeadsetStateMachine.UPDATE_ROAMING_STATE, intent));
                             }
                         }
                         default -> Log.w(TAG, "Unknown action " + action);

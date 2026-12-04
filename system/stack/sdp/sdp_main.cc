@@ -45,6 +45,8 @@ using namespace bluetooth;
 /******************************************************************************/
 tSDP_CB sdp_cb;
 
+static void sdp_disconnect_cfm(uint16_t l2cap_cid, uint16_t result);
+
 /*******************************************************************************
  *
  * Function         sdp_connect_ind
@@ -107,7 +109,11 @@ static void sdp_connect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result) {
   /* If the connection response contains success status, then */
   /* Transition to the next state and startup the timer.      */
   if ((result == tL2CAP_CONN::L2CAP_CONN_OK) && (p_ccb->con_state == tSDP_STATE::CONN_SETUP)) {
+    /* BUG FIX: Store the L2CAP CID for local-initiated connections */
+    /* Without this, sdp_disconnect() will fail with connection_id=0 */
+    p_ccb->connection_id = l2cap_cid;
     p_ccb->con_state = tSDP_STATE::CFG_SETUP;
+    log::verbose("SDP - Stored CID 0x{:x} for local-initiated connection", l2cap_cid);
   } else {
     log::error("invoked with non OK status");
   }
@@ -170,6 +176,16 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
     return;
   }
 
+  /* BUG FIX: Defensive check - ensure connection_id is set */
+  /* This handles race conditions where config completes before connect_cfm stores the CID */
+  if (p_ccb->connection_id == 0) {
+    log::warn("SDP - Config complete but connection_id was 0, storing CID: 0x{:x}", l2cap_cid);
+    p_ccb->connection_id = l2cap_cid;
+  } else if (p_ccb->connection_id != l2cap_cid) {
+    log::error("SDP - CID mismatch! stored:0x{:x} vs received:0x{:x}", 
+               p_ccb->connection_id, l2cap_cid);
+  }
+
   /* For now, always accept configuration from the other side */
   p_ccb->con_state = tSDP_STATE::CONNECTED;
 
@@ -202,7 +218,9 @@ static void sdp_disconnect_ind(uint16_t l2cap_cid, bool ack_needed) {
   }
   tCONN_CB& ccb = *p_ccb;
 
-  const tSDP_REASON reason = (ccb.con_state == tSDP_STATE::CONNECTED)
+  const tSDP_REASON reason = (ccb.con_state == tSDP_STATE::DISCONNECTING)
+                                     ? ccb.disconnect_reason
+                                     : (ccb.con_state == tSDP_STATE::CONNECTED)
                                      ? tSDP_STATUS::SDP_SUCCESS
                                      : tSDP_STATUS::SDP_CONN_FAILED;
   sdpu_callback(ccb, reason);
@@ -316,20 +334,70 @@ tCONN_CB* sdp_conn_originate(const RawAddress& bd_addr) {
  ******************************************************************************/
 void sdp_disconnect(tCONN_CB* p_ccb, tSDP_REASON reason) {
   tCONN_CB& ccb = *p_ccb;
+  if (ccb.con_state == tSDP_STATE::IDLE || ccb.con_state == tSDP_STATE::COMPLETING ||
+      ccb.con_state == tSDP_STATE::DISCONNECTING) {
+    return;
+  }
+  if (ccb.con_state == tSDP_STATE::CONN_PEND && reason == tSDP_STATUS::SDP_CANCEL) {
+    tCONN_CB* active_ccb = sdpu_find_ccb_by_cid(ccb.connection_id);
+    if (active_ccb != nullptr &&
+        (active_ccb->con_state == tSDP_STATE::CONNECTED ||
+         active_ccb->con_state == tSDP_STATE::DISCONNECTING ||
+         active_ccb->con_state == tSDP_STATE::COMPLETING)) {
+      // Cancel queued work without closing the channel owned by another request.
+      sdpu_callback(ccb, reason);
+      sdpu_release_ccb(ccb);
+      return;
+    }
+  }
   log::verbose("SDP - disconnect  CID: 0x{:x}, cbb.con_state: {}", ccb.connection_id,
                sdp_state_text(ccb.con_state));
 
   /* Check if we have a connection ID */
   if (ccb.connection_id != 0) {
     ccb.disconnect_reason = reason;
-    if (tSDP_STATUS::SDP_SUCCESS == reason && sdpu_process_pend_ccb_same_cid(*p_ccb)) {
-      sdpu_callback(ccb, reason);
-      sdpu_release_ccb(ccb);
+    if (tSDP_STATUS::SDP_SUCCESS == reason) {
+      const uint16_t cid = ccb.connection_id;
+      if (sdpu_find_pending_ccb(cid) != nullptr) {
+        sdpu_callback(ccb, reason);
+        // Completion may add or cancel pending work. Resolve it again without
+        // using a released CCB as the channel identity.
+        tCONN_CB* pending_ccb = sdpu_find_pending_ccb(cid);
+        if (pending_ccb != nullptr) {
+          sdpu_release_ccb(ccb);
+          pending_ccb->con_state = tSDP_STATE::CONNECTED;
+          sdp_disc_connected(pending_ccb);
+          return;
+        }
+      }
+
+      // With no pending owner, keep the CCB until L2CAP confirms closure.
+      // This preserves the CID and the callback's close-before-complete contract.
+      alarm_cancel(ccb.sdp_conn_timer);
+      ccb.con_state = tSDP_STATE::DISCONNECTING;
+      if (!stack::l2cap::get_interface().L2CA_DisconnectReq(cid)) {
+        log::warn("Unable to disconnect L2CAP cid:{}", cid);
+        // A rejected request will not produce a close confirmation.
+        sdp_disconnect_cfm(cid, 0);
+      }
       return;
     } else {
       if (!stack::l2cap::get_interface().L2CA_DisconnectReq(ccb.connection_id)) {
         log::warn("Unable to disconnect L2CAP peer:{} cid:{}", ccb.device_address,
                   ccb.connection_id);
+        // No confirmation follows a rejected request. Complete the failed work
+        // here, including any requests still waiting for this channel.
+        const uint16_t cid = ccb.connection_id;
+        if (ccb.con_state == tSDP_STATE::CONN_PEND) {
+          sdpu_callback(ccb, reason);
+          sdpu_clear_all_ccbs_for_cid(cid);
+        } else {
+          ccb.con_state = tSDP_STATE::DISCONNECTING;
+          sdpu_callback(ccb, reason);
+          sdpu_clear_pend_ccb(ccb);
+          sdpu_release_ccb(ccb);
+        }
+        return;
       } else if (ccb.con_state == tSDP_STATE::CONN_PEND) {
         /* If we successfully disconnect L2CAP, and there are no CCBs for that CID that are
          * connected, clean up all CCBs */
@@ -390,6 +458,10 @@ static void sdp_disconnect_cfm(uint16_t l2cap_cid, uint16_t /* result */) {
  ******************************************************************************/
 void sdp_conn_timer_timeout(void* data) {
   tCONN_CB& ccb = *(static_cast<tCONN_CB*>(data));
+  if (ccb.con_state == tSDP_STATE::IDLE || ccb.con_state == tSDP_STATE::COMPLETING ||
+      ccb.con_state == tSDP_STATE::DISCONNECTING) {
+    return;
+  }
 
   log::verbose("SDP - CCB timeout in state: {}  CID: 0x{:x}", sdp_state_text(ccb.con_state),
                ccb.connection_id);

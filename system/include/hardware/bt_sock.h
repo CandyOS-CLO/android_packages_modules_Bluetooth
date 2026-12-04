@@ -147,6 +147,13 @@ typedef struct {
    * device address.
    */
   BtStatus (*disconnect_all)(RawAddress bd_addr);
+
+  /**
+   * Set the local LE CoC MPS used for subsequent LE CoC sockets created or
+   * listened on by the application identified by app_uid. A value of 0 resets
+   * to the stack-selected default.
+   */
+  BtStatus (*set_le_coc_mps)(int app_uid, int mps);
 } btsock_interface_t;
 
 __END_DECLS

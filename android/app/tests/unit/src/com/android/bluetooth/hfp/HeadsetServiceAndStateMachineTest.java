@@ -64,8 +64,11 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.os.ParcelUuid;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemProperties;
+import android.os.UserHandle;
+import android.os.UserManager;
 import android.platform.test.annotations.EnableFlags;
 import android.platform.test.annotations.RequiresFlagsDisabled;
 import android.platform.test.annotations.RequiresFlagsEnabled;
@@ -137,6 +140,7 @@ public class HeadsetServiceAndStateMachineTest {
     @Mock private RemoteDevices mRemoteDevices;
     @Mock private AudioDeviceInfo mAudioDeviceInfo;
     @Mock private AudioDeviceInfo mAudioDeviceInfo2;
+    @Mock private UserManager mUserManager;
 
     @Captor private ArgumentCaptor<AudioDeviceCallback> mAudioDeviceCallbackArgumentCaptor;
 
@@ -172,6 +176,11 @@ public class HeadsetServiceAndStateMachineTest {
         doReturn(mContext.getPackageManager()).when(mAdapterService).getPackageManager();
         doReturn(mContext.getResources()).when(mAdapterService).getResources();
         doReturn(mContext.getContentResolver()).when(mAdapterService).getContentResolver();
+
+        doReturn(mUserManager).when(mAdapterService).getSystemService(UserManager.class);
+        doReturn(List.of(Process.myUserHandle()))
+                .when(mUserManager)
+                .getUserHandles(anyBoolean());
 
         PowerManager powerManager = mContext.getSystemService(PowerManager.class);
         mVoiceRecognitionWakeLock =
@@ -2510,6 +2519,8 @@ public class HeadsetServiceAndStateMachineTest {
 
     private void verifyNoIntentSent() {
         mInOrder.verify(mAdapterService, never()).sendBroadcast(any(), any(), any());
+        mInOrder.verify(mAdapterService, never())
+                .sendBroadcastAsUser(any(), any(), any(), any());
     }
 
     @SafeVarargs
@@ -2518,8 +2529,23 @@ public class HeadsetServiceAndStateMachineTest {
                 .sendBroadcast(MockitoHamcrest.argThat(AllOf.allOf(matchers)), any(), any());
     }
 
+    /**
+     * Verify a broadcast sent via the user-aware {@code sendBroadcastAsUser} path used by
+     * {@code broadcastAudioState()} and {@code broadcastConnectionState()} for CR 4633840's
+     * targeted multi-user/app-clone routing fix.
+     */
+    @SafeVarargs
+    private void verifyUserAwareIntentSent(Matcher<Intent>... matchers) {
+        mInOrder.verify(mAdapterService)
+                .sendBroadcastAsUser(
+                        MockitoHamcrest.argThat(AllOf.allOf(matchers)),
+                        any(UserHandle.class),
+                        any(),
+                        any());
+    }
+
     private void verifyConnectionStateIntent(BluetoothDevice device, int newState, int prevState) {
-        verifyIntentSent(
+        verifyUserAwareIntentSent(
                 hasAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED),
                 hasExtra(BluetoothDevice.EXTRA_DEVICE, device),
                 hasExtra(BluetoothProfile.EXTRA_STATE, newState),
@@ -2533,7 +2559,7 @@ public class HeadsetServiceAndStateMachineTest {
     }
 
     private void verifyAudioStateIntent(BluetoothDevice device, int newState, int prevState) {
-        verifyIntentSent(
+        verifyUserAwareIntentSent(
                 hasAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED),
                 hasExtra(BluetoothDevice.EXTRA_DEVICE, device),
                 hasExtra(BluetoothProfile.EXTRA_STATE, newState),

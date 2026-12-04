@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -105,6 +106,12 @@ public:
   // cancel_request_completed callback registered on the initial enqueue.
   void CancelRemoteNameRequest(Address address,
                                common::ContextualOnceCallback<void()> cancel_request);
+
+  // Register a predicate the scheduler can use to check whether an address already has an
+  // established ACL connection. An RNR to such an address does not need the controller's paging
+  // resource, so it is dispatched immediately instead of being serialized behind unrelated
+  // outgoing operations. If never set (or it returns false), behavior is unchanged.
+  void SetConnectionCheckCallback(std::function<bool(Address)> is_already_connected);
 
 private:
   struct impl;

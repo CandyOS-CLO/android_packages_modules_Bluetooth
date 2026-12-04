@@ -22,6 +22,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 import android.bluetooth.BluetoothSocketSettings;
+import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.IBluetoothSocketManager;
 import android.content.AttributionSource;
 import android.os.Binder;
@@ -39,6 +40,10 @@ class BluetoothSocketManagerBinder extends IBluetoothSocketManager.Stub {
     private static final String TAG = BluetoothSocketManagerBinder.class.getSimpleName();
 
     private static final int INVALID_FD = -1;
+
+    /** Minimum and maximum values allowed for the LE CoC MPS. */
+    private static final int LE_COC_MPS_MIN = 23;
+    private static final int LE_COC_MPS_MAX = 65533;
 
     private AdapterService mService;
 
@@ -315,6 +320,31 @@ class BluetoothSocketManagerBinder extends IBluetoothSocketManager.Stub {
 
         mService.getNative()
                 .requestMaximumTxDataLength(Util.getBytesFromAddress(device.getAddress()));
+    }
+
+    @Override
+    public int setLeCocMps(int mps, AttributionSource source) {
+        enforceActiveUser();
+
+        if (!Flags.leCocAppControlledMps()) {
+            return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
+        }
+
+        if (!Util.enforceConnectPermissionForPreflight(mService, source)) {
+            return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
+        }
+        mService.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+
+        if (mps != 0 && (mps < LE_COC_MPS_MIN || mps > LE_COC_MPS_MAX)) {
+            throw new IllegalArgumentException("invalid LE CoC MPS - " + mps);
+        }
+
+        int callingUid = Binder.getCallingUid();
+        Log.i(TAG, "setLeCocMps: mps=" + mps + ", from " + Util.getUidPidString());
+
+        return mService.getNative().setLeCocMps(callingUid, mps)
+                ? BluetoothStatusCodes.SUCCESS
+                : BluetoothStatusCodes.ERROR_UNKNOWN;
     }
 
     private void enforceActiveUser() {

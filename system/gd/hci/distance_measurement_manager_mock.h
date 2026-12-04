@@ -110,6 +110,9 @@ public:
   MOCK_METHOD(void, SetCsParams,
               (const Address&, uint16_t connection_handle, int mSightType, int mLocationType,
                    int mCsSecurityLevel, int mFrequency, int mDuration), (override));
+  MOCK_METHOD(bool, IsCsSetupInProgress, (const Address& address), (override));
+  MOCK_METHOD(void, RegisterCsSetupCompleteCallback,
+              (std::function<void(const Address&)> callback), (override));
 };
 
 }  // namespace testing

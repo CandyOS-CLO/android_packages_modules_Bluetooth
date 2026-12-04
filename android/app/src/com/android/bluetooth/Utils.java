@@ -78,6 +78,7 @@ public final class Utils {
     private static final int MICROS_PER_UNIT = 625;
     private static final String PTS_TEST_MODE_PROPERTY = "persist.bluetooth.pts";
     private static final String PTS_TEST_MODE_ADD_EMPTY_FOLDER = "persist.bluetooth.pts.add_empty_folder";
+    private static final String HFP_PTS_TEST_MODE_PROPERTY = "persist.bluetooth.hfp.pts";
     private static final String TMAP_PTS_MODE_PROPERTY = "persist.bluetooth.tmap.pts";
     private static final String BAP_NO_PACS_PTS_MODE_PROPERTY = "persist.bluetooth.bap.no.pacs.pts";
     private static final String TBS_PTS_MODE_PROPERTY = "persist.bluetooth.tbs.pts";
@@ -352,6 +353,17 @@ public final class Utils {
     public static boolean isTbsPtsTestMode() {
         return SystemProperties.getBoolean(TBS_PTS_MODE_PROPERTY, false);
     }
+
+    /**
+     * Check if we are running in PTS HFP test mode. To enable/disable HFP PTS test mode, invoke
+     * {@code adb shell setprop persist.bluetooth.hfp.pts true/false}
+     *
+     * @return true if in PTS Test mode, false otherwise
+     */
+    public static boolean isHfpPtsTestMode() {
+        return SystemProperties.getBoolean(HFP_PTS_TEST_MODE_PROPERTY, false);
+    }
+
     private static final DateTimeFormatter DATE_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS").withZone(ZoneId.systemDefault());
 

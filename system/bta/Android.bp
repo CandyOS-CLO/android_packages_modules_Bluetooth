@@ -512,6 +512,7 @@ cc_test {
     srcs: [
         ":TestCommonMockFunctions",
         ":TestMockBtif",
+        ":TestMockMainShim",
         ":TestMockMainShimLeScanning",
         "csis/csis_client.cc",
         "csis/csis_client_test.cc",

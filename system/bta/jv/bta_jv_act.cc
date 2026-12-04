@@ -1183,7 +1183,8 @@ void bta_jv_l2cap_connect(tBTA_JV_CONN_TYPE type, tBTA_SEC sec_mask, uint16_t re
         return BT_TRANSPORT_AUTO;
       }(type);
 
-      uint16_t max_mps = 0xffff;  // Let GAP_ConnOpen set the max_mps.
+      // Let GAP_ConnOpen set the max_mps unless the app requested a specific LE CoC MPS.
+      uint16_t max_mps = cfg.le_coc_mps_present ? cfg.le_coc_mps : 0xffff;
       handle = GAP_ConnOpen("", sec_id, 0, &peer_bd_addr, remote_psm, max_mps, &cfg,
                             ertm_info.get(), sec_mask, bta_jv_l2cap_client_cback, transport);
       if (handle != GAP_INVALID_HANDLE) {
@@ -1356,7 +1357,8 @@ void bta_jv_l2cap_start_server(tBTA_JV_CONN_TYPE type, tBTA_SEC sec_mask, uint16
   }
 
   uint8_t sec_id = bta_jv_alloc_sec_id();
-  uint16_t max_mps = 0xffff;  // Let GAP_ConnOpen set the max_mps.
+  // Let GAP_ConnOpen set the max_mps unless the app requested a specific LE CoC MPS.
+  uint16_t max_mps = cfg.le_coc_mps_present ? cfg.le_coc_mps : 0xffff;
   // PSM checking is not required for LE COC
 
   // Given a server socket type

@@ -220,6 +220,10 @@ public class AdapterNativeInterface {
         requestMaximumTxDataLengthNative(address);
     }
 
+    boolean setLeCocMps(int callingUid, int mps) {
+        return setLeCocMpsNative(callingUid, mps);
+    }
+
     boolean allowLowLatencyAudio(boolean allowed, byte[] address) {
         return allowLowLatencyAudioNative(allowed, address);
     }
@@ -383,6 +387,8 @@ public class AdapterNativeInterface {
             int maximumPacketSize);
 
     private native void requestMaximumTxDataLengthNative(byte[] address);
+
+    private native boolean setLeCocMpsNative(int callingUid, int mps);
 
     private native boolean allowLowLatencyAudioNative(boolean allowed, byte[] address);
 

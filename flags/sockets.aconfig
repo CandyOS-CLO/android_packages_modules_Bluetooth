@@ -29,6 +29,14 @@ flag {
 }
 
 flag {
+    name: "le_coc_app_controlled_mps"
+    namespace: "bluetooth"
+    description: "Allow system apps to request a local LE CoC MPS"
+    is_exported: true
+    bug: ""
+}
+
+flag {
     name: "flush_socket_accept_signal"
     namespace: "bluetooth"
     description: "Flush the socket accept signal to minimize the latency"

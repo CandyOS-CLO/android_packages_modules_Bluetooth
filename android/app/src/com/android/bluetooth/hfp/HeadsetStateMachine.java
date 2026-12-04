@@ -43,8 +43,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.Message;
+import android.os.Process;
 import android.os.SystemClock;
 import android.os.SystemProperties;
+import android.os.UserHandle;
+import android.os.UserManager;
 import android.telephony.PhoneNumberUtils;
 import android.telephony.PhoneStateListener;
 import android.telephony.ServiceState;
@@ -123,6 +126,7 @@ class HeadsetStateMachine extends StateMachine {
     static final int SEND_CLCC_RESP_AFTER_VOIP_CALL = 20;
     static final int CS_CALL_STATE_CHANGED_ALERTING = 22;
     static final int CS_CALL_STATE_CHANGED_ACTIVE = 23;
+    static final int UPDATE_ROAMING_STATE = 25;
     static final int STACK_EVENT = 101;
     private static final int CLCC_RSP_TIMEOUT = 104;
 
@@ -219,6 +223,8 @@ class HeadsetStateMachine extends StateMachine {
 
     // Keys are AT commands, and values are the company IDs.
     private static final Map<String, Integer> VENDOR_SPECIFIC_AT_COMMAND_COMPANY_ID;
+
+    private static final String EXTRA_ROAMING_STATE = "android.bluetooth.extra.roaming.STATE";
 
     static {
         VENDOR_SPECIFIC_AT_COMMAND_COMPANY_ID = new HashMap<>();
@@ -433,7 +439,8 @@ class HeadsetStateMachine extends StateMachine {
                 intent.putExtra(BluetoothHeadset.EXTRA_DISCONNECTED_REASON, mReason);
             }
             intent.addFlags(Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND);
-            mHeadsetService.sendBroadcast(intent, BLUETOOTH_CONNECT, Util.getTempBroadcastBundle());
+            sendHfpBroadcastToRelevantUsers(
+                    intent, BLUETOOTH_CONNECT, Util.getTempBroadcastBundle());
         }
 
         // Should not be called from enter() method
@@ -453,7 +460,29 @@ class HeadsetStateMachine extends StateMachine {
             intent.putExtra(BluetoothProfile.EXTRA_PREVIOUS_STATE, fromState);
             intent.putExtra(BluetoothProfile.EXTRA_STATE, toState);
             intent.putExtra(BluetoothDevice.EXTRA_DEVICE, device);
-            mHeadsetService.sendBroadcast(intent, BLUETOOTH_CONNECT, Util.getTempBroadcastBundle());
+            sendHfpBroadcastToRelevantUsers(
+                    intent, BLUETOOTH_CONNECT, Util.getTempBroadcastBundle());
+        }
+
+        /**
+         * Send an HFP state-change broadcast to the current user and any user in the same
+         * profile group (e.g. work profile, private space, or app-clone profile) instead of only
+         * the Bluetooth service's own user. Mirrors the "current user or same profile group"
+         * semantics already used for caller validation elsewhere in the Bluetooth stack (see
+         * {@code Util.checkCallerIsAllowed()}), so a cloned app instance (e.g. a duplicated
+         * messaging app running under a clone profile) receives HFP connection/audio state
+         * changes and can complete SCO setup, without broadcasting to unrelated users (guest,
+         * managed profiles of other users, other independent secondary users).
+         */
+        private void sendHfpBroadcastToRelevantUsers(
+                Intent intent, String permission, Bundle options) {
+            UserHandle currentUser = Process.myUserHandle();
+            UserManager userManager = mHeadsetService.getSystemService(UserManager.class);
+            for (UserHandle user : userManager.getUserHandles(/* excludeDying= */ true)) {
+                if (currentUser.equals(user) || userManager.isSameProfileGroup(currentUser, user)) {
+                    mHeadsetService.sendBroadcastAsUser(intent, user, permission, options);
+                }
+            }
         }
 
         /**
@@ -1342,6 +1371,21 @@ class HeadsetStateMachine extends StateMachine {
                         case HeadsetStackEvent.EVENT_TYPE_BCC ->
                                 mHeadsetService.processAtBcc(event.device);
                         default -> stateLogE("Unknown stack event: " + event);
+                    }
+                }
+                case UPDATE_ROAMING_STATE -> {
+                    if (Utils.isHfpPtsTestMode()) {
+                       final HeadsetPhoneState phoneState =
+                                    mSystemInterface.getHeadsetPhoneState();
+                       Intent intent1 = (Intent) message.obj;
+                       int roaming_status = intent1.getIntExtra(EXTRA_ROAMING_STATE, 0);
+                       //code to send the roaming state to remote
+                       stateLogE("UPDATE_ROAMING_STATE received " + roaming_status);
+                       HeadsetDeviceState deviceState = new HeadsetDeviceState(
+                           phoneState.getCindService(),
+                           roaming_status, phoneState.getCindSignal(),
+                           phoneState.getCindBatteryCharge());
+                       mNativeInterface.notifyDeviceStatus(mDevice, deviceState);
                     }
                 }
                 default -> {
@@ -3219,7 +3263,7 @@ class HeadsetStateMachine extends StateMachine {
             removeMessages(CLCC_RSP_TIMEOUT);
         }
         if ((clcc.mIndex != 0 && clcc.mNumber == null && clcc.mType == -1)
-                || (clcc.mIndex != 0 && clcc.mNumber == "")) {
+                || (clcc.mIndex != 0 && "".equals(clcc.mNumber))) {
             clcc.mNumber = VOIP_CALL_NUMBER;
             clcc.mType = PhoneNumberUtils.toaFromString(clcc.mNumber);
             Log.i(TAG, "sendClccForCall: voip phoneNumber " +

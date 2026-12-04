@@ -754,6 +754,10 @@ static void bta_ag_rfc_collision_timer_cback(void* data) {
       if (RFCOMM_RemoveConnection(ag_scb->conn_handle) != PORT_SUCCESS) {
           log::warn("RFCOMM_RemoveConnection failed for handle {}", ag_scb->conn_handle);
       }
+      // As no existing outgoing rfcomm connection, then manual reset current
+      // state, and use the incoming one
+      log::warn("call rfc failure for handle {}", ag_scb->conn_handle);
+      bta_ag_rfc_fail(ag_scb, tBTA_AG_DATA::kEmpty);
   }
 
   // 6. Finalize the Incoming Connection

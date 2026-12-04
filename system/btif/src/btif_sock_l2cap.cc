@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 #include "bta/include/bta_jv_api.h"
@@ -97,6 +98,7 @@ typedef struct l2cap_socket {
   bool is_accepting;                  // is app accepting on server socket?
   uint64_t connection_start_time_ms;  // Timestamp when the connection state started
   uint8_t lecoc_fixed_psm_slots;      // Range of LE PSM channels at the end of valid PSM range
+  uint16_t requested_le_coc_mps;      // App-requested local LE CoC MPS, 0 if unspecified
 } l2cap_socket;
 
 static void btsock_l2cap_server_listen(l2cap_socket* sock, bool is_assigned_psm);
@@ -110,6 +112,8 @@ static l2cap_socket* socks = NULL;
 static uint32_t last_sock_id = 0;
 static uid_set_t* uid_set = NULL;
 static int pth = -1;
+// App-requested local LE CoC MPS, keyed by app uid. Guarded by state_lock.
+static std::map<int, uint16_t> le_coc_mps_by_uid;
 
 static void btsock_l2cap_cbk(tBTA_JV_EVT event, tBTA_JV* p_data, uint32_t l2cap_socket_id);
 
@@ -362,6 +366,7 @@ static l2cap_socket* btsock_l2cap_alloc_l(const char* name, const RawAddress* ad
   sock->last_packet = NULL;
 
   sock->tx_mtu = L2CAP_LE_MIN_MTU;
+  sock->requested_le_coc_mps = 0;
 
   sock->next = socks;
   sock->prev = NULL;
@@ -411,6 +416,7 @@ BtStatus btsock_l2cap_cleanup() {
   while (socks) {
     btsock_l2cap_free_l(socks, BTSOCK_ERROR_NONE);
   }
+  le_coc_mps_by_uid.clear();
   return BtifStatus();
 }
 
@@ -529,6 +535,7 @@ static void clone_server_socket_to_accepted_socket(tBTA_JV_L2CAP_OPEN* p_open, l
   accept_rs->is_le_coc = sock->is_le_coc;
   accept_rs->tx_mtu = sock->tx_mtu = p_open->tx_mtu;
   accept_rs->rx_mtu = sock->rx_mtu;
+  accept_rs->requested_le_coc_mps = sock->requested_le_coc_mps;
   accept_rs->local_cid = p_open->local_cid;
   accept_rs->remote_cid = p_open->remote_cid;
   accept_rs->socket_id = btif_l2cap_sock_generate_socket_id();
@@ -898,6 +905,11 @@ static void btsock_l2cap_server_listen(l2cap_socket* sock, bool is_assigned_psm)
     cfg->lecoc_assigned_psm = is_assigned_psm;
   }
 
+  if (sock->is_le_coc && sock->requested_le_coc_mps != 0) {
+    cfg->le_coc_mps_present = true;
+    cfg->le_coc_mps = sock->requested_le_coc_mps;
+  }
+
   std::unique_ptr<tL2CAP_ERTM_INFO> ertm_info;
   if (!sock->is_le_coc) {
     ertm_info.reset(new tL2CAP_ERTM_INFO(obex_l2c_etm_opt));
@@ -978,6 +990,13 @@ static BtStatus btsock_l2cap_listen_or_connect(const char* name, const RawAddres
   sock->channel = channel;
   sock->app_uid = app_uid;
   sock->is_le_coc = is_le_coc;
+  if (is_le_coc && com_android_bluetooth_flags_le_coc_app_controlled_mps()) {
+    auto it = le_coc_mps_by_uid.find(app_uid);
+    if (it != le_coc_mps_by_uid.end()) {
+      sock->requested_le_coc_mps = it->second;
+      log::info("Using app-requested LE CoC MPS {} for uid {}", it->second, app_uid);
+    }
+  }
   if (com_android_bluetooth_flags_lecoc_with_fixed_psm()) {
     sock->lecoc_fixed_psm_slots =
             android::sysprop::bluetooth::Ble::lecoc_fixed_psm_slots().value_or(
@@ -1023,6 +1042,11 @@ static BtStatus btsock_l2cap_listen_or_connect(const char* name, const RawAddres
     if (sock->data_path == BTSOCK_DATA_PATH_HARDWARE_OFFLOAD) {
       cfg->init_credit_present = true;
       cfg->init_credit = 0;
+    }
+
+    if (sock->is_le_coc && sock->requested_le_coc_mps != 0) {
+      cfg->le_coc_mps_present = true;
+      cfg->le_coc_mps = sock->requested_le_coc_mps;
     }
 
     std::unique_ptr<tL2CAP_ERTM_INFO> ertm_info;
@@ -1225,6 +1249,28 @@ BtStatus btsock_l2cap_disconnect(RawAddress bd_addr) {
     sock = next;
   }
 
+  return BtifStatus();
+}
+
+BtStatus btsock_l2cap_set_le_coc_mps(int app_uid, int mps) {
+  if (!com_android_bluetooth_flags_le_coc_app_controlled_mps()) {
+    return BtifStatus(UNSUPPORTED);
+  }
+  if (!is_inited()) {
+    return BtifStatus(NOT_READY);
+  }
+  if (mps != 0 && (mps < L2CAP_LE_MIN_MPS || mps > L2CAP_LE_MAX_MPS)) {
+    log::error("Invalid LE CoC MPS: {}", mps);
+    return BtifStatus(PARM_INVALID);
+  }
+
+  std::unique_lock<std::mutex> lock(state_lock);
+  if (mps == 0) {
+    le_coc_mps_by_uid.erase(app_uid);
+  } else {
+    le_coc_mps_by_uid[app_uid] = static_cast<uint16_t>(mps);
+  }
+  log::info("LE CoC MPS for uid {} set to {}", app_uid, mps);
   return BtifStatus();
 }
 

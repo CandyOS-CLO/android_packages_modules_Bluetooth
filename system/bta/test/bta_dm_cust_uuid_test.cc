@@ -134,3 +134,33 @@ TEST_F(BtaWithMocksTest, test_eir_ignores_uuid_with_zero_handle) {
   ASSERT_EQ(0u, bta_dm_cb.bta_custom_uuid[1].handle);
   ASSERT_EQ(0u, bta_dm_cb.bta_custom_uuid[2].handle);
 }
+
+TEST_F(BtaWithMocksTest, test_eir_ignores_remove_for_unknown_uuid_handle) {
+  const tBTA_CUSTOM_UUID unknown_uuid = {Uuid::kEmpty, 100};
+
+  EXPECT_CALL(mock_btm_client_interface_, BTM_WriteEIR).Times(0);
+
+  bta_dm_eir_update_cust_uuid(unknown_uuid, false);
+
+  for (size_t index = 0; index < BTA_EIR_SERVER_NUM_CUSTOM_UUID; index++) {
+    ASSERT_EQ(0u, bta_dm_cb.bta_custom_uuid[index].handle);
+  }
+}
+
+TEST_F(BtaWithMocksTest, test_eir_ignores_add_when_custom_uuid_table_is_full) {
+  constexpr uint32_t first_handle = 100;
+  for (size_t index = 0; index < BTA_EIR_SERVER_NUM_CUSTOM_UUID; index++) {
+    bta_dm_cb.bta_custom_uuid[index] = {uuid1, static_cast<uint32_t>(first_handle + index)};
+  }
+
+  const tBTA_CUSTOM_UUID extra_uuid = {uuid2, first_handle + BTA_EIR_SERVER_NUM_CUSTOM_UUID};
+  EXPECT_CALL(mock_btm_client_interface_, BTM_WriteEIR).Times(0);
+
+  bta_dm_eir_update_cust_uuid(extra_uuid, true);
+
+  for (size_t index = 0; index < BTA_EIR_SERVER_NUM_CUSTOM_UUID; index++) {
+    ASSERT_STREQ(uuid1.ToString().c_str(),
+                 bta_dm_cb.bta_custom_uuid[index].custom_uuid.ToString().c_str());
+    ASSERT_EQ(first_handle + index, bta_dm_cb.bta_custom_uuid[index].handle);
+  }
+}

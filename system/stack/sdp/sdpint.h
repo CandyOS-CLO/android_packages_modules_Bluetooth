@@ -140,6 +140,8 @@ enum class tSDP_STATE : uint8_t {
   CFG_SETUP = 2,
   CONNECTED = 3,
   CONN_PEND = 4,
+  COMPLETING = 5,
+  DISCONNECTING = 6,
 };
 
 inline std::string sdp_state_text(const tSDP_STATE& state) {
@@ -149,6 +151,8 @@ inline std::string sdp_state_text(const tSDP_STATE& state) {
     CASE_RETURN_STRING(tSDP_STATE::CFG_SETUP);
     CASE_RETURN_STRING(tSDP_STATE::CONNECTED);
     CASE_RETURN_STRING(tSDP_STATE::CONN_PEND);
+    CASE_RETURN_STRING(tSDP_STATE::COMPLETING);
+    CASE_RETURN_STRING(tSDP_STATE::DISCONNECTING);
   }
   RETURN_UNKNOWN_TYPE_STRING(tSDP_STATE, state);
 }
@@ -286,11 +290,11 @@ void sdpu_set_avrc_target_version(const tSDP_ATTRIBUTE* p_attr, RawAddress bdadd
 void sdpu_set_avrc_target_features(const tSDP_ATTRIBUTE* p_attr, RawAddress bdaddr,
                                    uint16_t profile_version);
 uint16_t sdpu_get_active_ccb_cid(const RawAddress& bd_addr);
-bool sdpu_process_pend_ccb_same_cid(const tCONN_CB& ccb);
+tCONN_CB* sdpu_find_pending_ccb(uint16_t cid);
 bool sdpu_process_pend_ccb_new_cid(const tCONN_CB& ccb);
 void sdpu_clear_pend_ccb(const tCONN_CB& ccb);
 void sdpu_clear_all_ccbs_for_cid(uint16_t cid);
-void sdpu_callback(const tCONN_CB& ccb, tSDP_REASON reason);
+void sdpu_callback(tCONN_CB& ccb, tSDP_REASON reason);
 
 /* Functions provided by sdp_db.cc */
 const tSDP_RECORD* sdp_db_service_search(const tSDP_RECORD* p_rec, const tSDP_UUID_SEQ* p_seq);

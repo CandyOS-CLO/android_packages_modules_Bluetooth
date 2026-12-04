@@ -52,6 +52,7 @@
 #include "crypto_toolbox/crypto_toolbox.h"
 #include "csis_types.h"
 #include "gatt/database.h"
+#include "hardware/distance_measurement_interface.h"
 #include "internal_include/bt_target.h"
 #include "internal_include/bt_trace.h"
 #include "main/shim/le_scanning_manager.h"
@@ -91,6 +92,12 @@ using bluetooth::groups::DeviceGroups;
 using bluetooth::groups::DeviceGroupsCallbacks;
 
 using namespace bluetooth;
+
+namespace bluetooth {
+namespace shim {
+extern DistanceMeasurementInterface* get_distance_measurement_instance();
+}
+}
 
 namespace {
 class CsisClientImpl;
@@ -181,6 +188,17 @@ public:
         instance->BondingFailed(p_data->auth_cmpl.bd_addr);
       }
     });
+
+    // Register BCS setup complete callback to resume scanning after BCS setup
+    auto* distance_measurement_interface = bluetooth::shim::get_distance_measurement_instance();
+    if (distance_measurement_interface) {
+      distance_measurement_interface->RegisterCsSetupCompleteCallback(
+              [](RawAddress address) {
+                if (instance) {
+                  instance->OnBcsSetupComplete(address);
+                }
+              });
+    }
 
     log::debug("Background scan enabled");
     CsisObserverSetBackground(true);
@@ -1667,6 +1685,31 @@ private:
   void CsisObserverSetBackground(bool enable) {
     log::debug("CSIS Discovery background: {}", enable);
 
+    if (enable) {
+      // Check if any BCS setup is in progress before starting scan
+      auto* distance_measurement_interface = bluetooth::shim::get_distance_measurement_instance();
+      if (distance_measurement_interface) {
+        bool any_bcs_setup_in_progress = false;
+        // Check all connected devices
+        for (const auto& device : devices_) {
+          if (device->IsConnected() &&
+              distance_measurement_interface->IsCsSetupInProgress(device->addr)) {
+            log::info("Deferring CSIP scan - BCS setup in progress for device {}",
+                      device->addr);
+            bcs_setup_in_progress_devices_.insert(device->addr);
+            any_bcs_setup_in_progress = true;
+          }
+        }
+
+        if (any_bcs_setup_in_progress) {
+          scan_pending_for_bcs_ = true;
+          return;  // Don't start scan yet
+        }
+      }
+    }
+
+    scan_pending_for_bcs_ = false;
+
     BTA_DmBleCsisObserve(enable, [](tBTA_DM_SEARCH_EVT event, tBTA_DM_SEARCH* p_data) {
       /* If there's no instance we are most likely shutting
        * down the whole stack and we can ignore this event.
@@ -1687,6 +1730,20 @@ private:
 
       instance->OnScanBackgroundResult(&p_data->inq_res);
     });
+  }
+
+  void OnBcsSetupComplete(const RawAddress& address) {
+    log::info("BCS setup complete for device {}", address);
+
+    // Remove device from tracking set
+    bcs_setup_in_progress_devices_.erase(address);
+
+    // If we had a pending scan and no more BCS setups are in progress, resume scanning
+    if (scan_pending_for_bcs_ && bcs_setup_in_progress_devices_.empty()) {
+      log::info("Resuming CSIP scanning after BCS setup completion");
+      scan_pending_for_bcs_ = false;
+      CsisObserverSetBackground(true);
+    }
   }
 
   void DisconnectGroupDevices(int group_id) {
@@ -2610,6 +2667,8 @@ private:
   std::list<std::shared_ptr<CsisGroup>> csis_groups_;
   DeviceGroups* dev_groups_;
   int discovering_group_ = bluetooth::groups::kGroupUnknown;
+  bool scan_pending_for_bcs_ = false;
+  std::set<RawAddress> bcs_setup_in_progress_devices_;
 
   // Member variables should appear before the WeakPtrFactory, to ensure
   // that any WeakPtrs are invalidated before its members

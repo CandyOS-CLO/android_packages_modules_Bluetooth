@@ -214,6 +214,15 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     HOLD = 1 << 7,
   };
 
+  // Bit flags to track completed setup steps independent of current state
+  // This handles cases where remote device sends commands in different order
+  enum class CsCompletionFlags : uint8_t {
+    NONE = 0x00,
+    CONFIG_COMPLETE = 1 << 0,
+    SECURITY_ENABLED = 1 << 1,
+    PROCEDURE_PARAMETERS_SET = 1 << 2,
+  };
+
   struct CsTrackerSession {
     uint32_t session_id = 0;
     int32_t app_uid = 0;
@@ -226,6 +235,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
 
   struct CsTracker {
     CsTrackerState state = CsTrackerState::STOPPED;
+    uint8_t completion_flags = static_cast<uint8_t>(CsCompletionFlags::NONE);
     Address address;
     hci::Role local_hci_role = hci::Role::CENTRAL;
     uint16_t procedure_counter = 0;
@@ -307,6 +317,18 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
       distance_measurement_callbacks_->OnDistanceMeasurementStarted(tracker.address, session_id,
                                                                     METHOD_CS);
     }
+  }
+
+  void set_completion_flag(CsTracker& tracker, CsCompletionFlags flag) {
+    tracker.completion_flags |= static_cast<uint8_t>(flag);
+  }
+
+  bool is_completion_flag_set(const CsTracker& tracker, CsCompletionFlags flag) {
+    return (tracker.completion_flags & static_cast<uint8_t>(flag)) != 0;
+  }
+
+  void clear_completion_flags(CsTracker& tracker) {
+    tracker.completion_flags = static_cast<uint8_t>(CsCompletionFlags::NONE);
   }
 
   void notify_on_stop(const CsTracker& tracker, DistanceMeasurementErrorCode reason,
@@ -1017,6 +1039,18 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     start_distance_measurement_with_cs(it->second.address, connection_handle, false);
   }
 
+  bool is_cs_setup_in_progress(const Address& address) {
+    // Check if there's a requester tracker for this address that's in setup phase
+    for (const auto& [handle, tracker] : cs_requester_trackers_) {
+      if (tracker.address == address) {
+        // CS setup is in progress if setup_complete is false (which means
+        // LE_CS_SET_DEFAULT_SETTINGS and subsequent setup commands haven't completed yet)
+        return !tracker.setup_complete && tracker.state != CsTrackerState::STOPPED;
+      }
+    }
+    return false;
+  }
+
   void send_read_rssi(const Address& address, uint16_t connection_handle) {
     if (rssi_trackers.find(address) == rssi_trackers.end()) {
       log::warn("Can't find rssi tracker for {}", address);
@@ -1453,6 +1487,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
 
   static void reset_tracker_on_stopped(CsTracker& cs_tracker) {
     cs_tracker.state = CsTrackerState::STOPPED;
+    cs_tracker.completion_flags = static_cast<uint8_t>(CsCompletionFlags::NONE);
     cs_tracker.disable_due_to_ras_packets_delayed = false;
     cs_tracker.procedure_data_list.clear();
     cs_tracker.proc_start_timestampMs = 0;  // Reset for fresh start on next session
@@ -1791,10 +1826,17 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     }
     auto res_it = cs_responder_trackers_.find(connection_handle);
     if (res_it != cs_responder_trackers_.end()) {
-      if (res_it->second.state == CsTrackerState::WAIT_FOR_SECURITY_ENABLED) {
+      // Mark security as complete
+      set_completion_flag(res_it->second, CsCompletionFlags::SECURITY_ENABLED);
+      log::info("Responder: Security enable complete, marking completion flag");
+
+      // If config is also complete, move to procedure enabled state
+      if (is_completion_flag_set(res_it->second, CsCompletionFlags::CONFIG_COMPLETE)) {
         res_it->second.state = CsTrackerState::WAIT_FOR_PROCEDURE_ENABLED;
+        log::info("Responder: Both config and security complete, transitioning to WAIT_FOR_PROCEDURE_ENABLED");
       } else {
         res_it->second.state = CsTrackerState::WAIT_FOR_SECURITY_ENABLED;
+        log::info("Responder: Security complete but waiting for config");
       }
       if (is_expected_by_requester) {
         log::warn("both requester and responder were expecting the security_enable_complete!");
@@ -1893,16 +1935,22 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
     live_tracker->t_fcs_time = event_view.GetTFcsTime();
     live_tracker->t_pm_time = event_view.GetTPmTime();
 
-
+    // Mark config as complete
+    set_completion_flag(*live_tracker, CsCompletionFlags::CONFIG_COMPLETE);
 
     if (live_tracker->local_hci_role == hci::Role::CENTRAL) {
       // send the cmd from the BLE central only.
       send_le_cs_security_enable(connection_handle, live_tracker->local_start);
     } else {
-      if (live_tracker->state == CsTrackerState::WAIT_FOR_SECURITY_ENABLED) {
+      // Peripheral responder: check if security was already completed
+      if (is_completion_flag_set(*live_tracker, CsCompletionFlags::SECURITY_ENABLED)) {
+        // Security already done, both complete now
         live_tracker->state = CsTrackerState::WAIT_FOR_PROCEDURE_ENABLED;
+        log::info("Config complete: security was already done, transitioning to WAIT_FOR_PROCEDURE_ENABLED");
       } else {
+        // Still waiting for security
         live_tracker->state = CsTrackerState::WAIT_FOR_SECURITY_ENABLED;
+        log::info("Config complete: waiting for security enable");
       }
       if (live_tracker->local_start) {
         if (live_tracker->enable_security_timeout_alarm == nullptr) {
@@ -1986,6 +2034,12 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
       log::info("cs set up succeed");
       it->second.retry_counter_for_set_procedure_parameter = 0;
       it->second.setup_complete = true;
+
+      // Notify CSIP or other clients that CS setup is complete
+      if (cs_setup_complete_callback_) {
+        cs_setup_complete_callback_(it->second.address);
+      }
+
       send_le_cs_procedure_enable(connection_handle, Enable::ENABLED);
     }
   }
@@ -3891,6 +3945,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
   std::unordered_map<uint16_t, uint16_t> gatt_mtus_;
   std::unordered_map<uint16_t, CsSelectedParams> set_cs_params_;
   DistanceMeasurementCallbacks* distance_measurement_callbacks_ = nullptr;
+  std::function<void(const Address&)> cs_setup_complete_callback_;
   CsOptionalSubfeaturesSupported cs_subfeature_supported_;
   uint8_t num_antennas_supported_ = 0x01;
   uint8_t local_num_config_supported_ = 0x01;
@@ -4022,6 +4077,15 @@ void DistanceMeasurementManagerImpl::HandleRemoteDataTimeout(const Address& addr
                                                              uint16_t connection_handle) {
   pimpl_->handler_->CallOn(pimpl_.get(), &impl::handle_remote_data_timeout, address,
                            connection_handle);
+}
+
+bool DistanceMeasurementManagerImpl::IsCsSetupInProgress(const Address& address) {
+  return pimpl_->is_cs_setup_in_progress(address);
+}
+
+void DistanceMeasurementManagerImpl::RegisterCsSetupCompleteCallback(
+        std::function<void(const Address&)> callback) {
+  pimpl_->cs_setup_complete_callback_ = std::move(callback);
 }
 
 }  // namespace hci

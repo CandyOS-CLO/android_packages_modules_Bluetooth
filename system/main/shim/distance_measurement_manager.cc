@@ -324,6 +324,22 @@ public:
             address, GetConnectionHandleAndRole(address));
   }
 
+  bool IsCsSetupInProgress(RawAddress raw_address) override {
+    return bluetooth::shim::GetDistanceMeasurementManager()->IsCsSetupInProgress(
+            bluetooth::ToGdAddress(raw_address));
+  }
+
+  void RegisterCsSetupCompleteCallback(
+          std::function<void(RawAddress)> callback) override {
+    // Wrap the callback to convert between GD Address and RawAddress
+    auto wrapped_callback = [callback](const bluetooth::hci::Address& gd_address) {
+      RawAddress raw_address = bluetooth::ToRawAddress(gd_address);
+      callback(raw_address);
+    };
+    bluetooth::shim::GetDistanceMeasurementManager()->RegisterCsSetupCompleteCallback(
+            wrapped_callback);
+  }
+
 private:
   ::DistanceMeasurementCallbacks* distance_measurement_callbacks_;
   static constexpr uint16_t kIllegalConnectionHandle = 0xffff;

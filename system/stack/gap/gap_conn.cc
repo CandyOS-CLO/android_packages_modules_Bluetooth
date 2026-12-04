@@ -223,6 +223,15 @@ uint16_t GAP_ConnOpen(const char* /* p_serv_name */, uint8_t service_id, bool is
             (p_ccb->cfg.init_credit_present) ? p_ccb->cfg.init_credit : L2CA_LeCreditDefault();
     p_ccb->local_coc_cfg.mtu = p_cfg->mtu;
 
+    if (com_android_bluetooth_flags_le_coc_app_controlled_mps() &&
+        p_ccb->cfg.le_coc_mps_present) {
+      if (le_mps < L2CAP_LE_MIN_MPS || le_mps > L2CAP_LE_MAX_MPS) {
+        log::error("Invalid LE CoC MPS: {}", le_mps);
+        gap_release_ccb(p_ccb);
+        return GAP_INVALID_HANDLE;
+      }
+      log::info("Using app-requested LE CoC MPS - {}", le_mps);
+    }
     if (com_android_bluetooth_flags_consider_l2c_header_bytes_for_mps_selection()) {
       uint16_t max_le_buf_size =
               bluetooth::shim::GetController()->GetLeBufferSize().le_data_packet_length_ -

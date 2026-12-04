@@ -16,6 +16,8 @@
 
 #include <bluetooth/types/ble_address_with_type.h>
 #include <bluetooth/types/uuid.h>
+#include <com_android_bluetooth_flags.h>
+#include <flag_macros.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <sys/socket.h>
@@ -116,6 +118,8 @@ using testing::Matcher;
 using testing::NiceMock;
 using testing::Return;
 using testing::SaveArg;
+
+#define TEST_BT com::android::bluetooth::flags
 
 module_t gd_shim_module;
 module_t osi_module;
@@ -1024,4 +1028,26 @@ TEST_F(BtifCoreSocketTest, CreateManyRfcommServerSockets) {
                       app_uuid, data_path, "TestSocket", hub_id, endpoint_id, max_rx_packet_size));
     ASSERT_EQ(0, close(socket_number));
   }
+}
+
+TEST_F_WITH_FLAGS(BtifCoreSocketTest, SetLeCocMpsValidRange,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_BT, le_coc_app_controlled_mps))) {
+  static constexpr int kAppUid = 3;
+  ASSERT_EQ(BtifStatus(), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 23));
+  ASSERT_EQ(BtifStatus(), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 65533));
+  ASSERT_EQ(BtifStatus(), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 0));
+}
+
+TEST_F_WITH_FLAGS(BtifCoreSocketTest, SetLeCocMpsInvalidRange,
+                  REQUIRES_FLAGS_ENABLED(ACONFIG_FLAG(TEST_BT, le_coc_app_controlled_mps))) {
+  static constexpr int kAppUid = 3;
+  ASSERT_EQ(BtifStatus(PARM_INVALID), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 22));
+  ASSERT_EQ(BtifStatus(PARM_INVALID), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 65534));
+  ASSERT_EQ(BtifStatus(PARM_INVALID), btif_sock_get_interface()->set_le_coc_mps(kAppUid, -1));
+}
+
+TEST_F_WITH_FLAGS(BtifCoreSocketTest, SetLeCocMpsFlagDisabled,
+                  REQUIRES_FLAGS_DISABLED(ACONFIG_FLAG(TEST_BT, le_coc_app_controlled_mps))) {
+  static constexpr int kAppUid = 3;
+  ASSERT_EQ(BtifStatus(UNSUPPORTED), btif_sock_get_interface()->set_le_coc_mps(kAppUid, 1024));
 }

@@ -4296,6 +4296,53 @@ public final class BluetoothAdapter {
         return socket;
     }
 
+    /** Minimum and maximum values allowed for the LE CoC MPS. */
+    private static final int LE_COC_MPS_MIN = 23;
+    private static final int LE_COC_MPS_MAX = 65533;
+
+    /**
+     * Sets the local Maximum PDU Size (MPS) used for LE Connection-oriented Channel (CoC) sockets
+     * created by the calling application.
+     *
+     * <p>The value applies to every {@link BluetoothSocket#TYPE_LE} socket the calling application
+     * connects or listens on after this call returns; sockets that already exist are not affected.
+     * If this method is not called, or is called with {@code 0}, the Bluetooth stack selects the MPS
+     * based on the controller capabilities.
+     *
+     * <p>The setting is held by the Bluetooth stack and is cleared when Bluetooth is turned off.
+     *
+     * @param mps the requested LE CoC MPS in bytes, between 23 and 65533, or {@code 0} to restore
+     *     the stack-selected default.
+     * @return {@link BluetoothStatusCodes#SUCCESS} on success, or an error code otherwise.
+     * @throws IllegalArgumentException if {@code mps} is non-zero and outside the valid range.
+     */
+    @Hide
+    @SystemApi
+    @FlaggedApi(Flags.FLAG_LE_COC_APP_CONTROLLED_MPS)
+    @RequiresBluetoothConnectPermission
+    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
+    public int setLeCocMps(@IntRange(from = 0, to = LE_COC_MPS_MAX) int mps) {
+        if (mps != 0 && (mps < LE_COC_MPS_MIN || mps > LE_COC_MPS_MAX)) {
+            throw new IllegalArgumentException("invalid LE CoC MPS - " + mps);
+        }
+        mServiceLock.readLock().lock();
+        try {
+            if (mService == null) {
+                return ERROR_BLUETOOTH_NOT_ENABLED;
+            }
+            IBluetoothSocketManager socketManager = mService.getSocketManager();
+            if (socketManager == null) {
+                return BluetoothStatusCodes.ERROR_UNKNOWN;
+            }
+            return socketManager.setLeCocMps(mps, mAttributionSource);
+        } catch (RemoteException e) {
+            logRemoteException(TAG, e);
+        } finally {
+            mServiceLock.readLock().unlock();
+        }
+        return BluetoothStatusCodes.ERROR_UNKNOWN;
+    }
+
     /**
      * Register a {@link OnMetadataChangedListener} to receive update about metadata changes for
      * this {@link BluetoothDevice}. Registration must be done when Bluetooth is ON and will last

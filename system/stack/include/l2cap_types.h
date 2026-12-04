@@ -134,6 +134,8 @@ typedef struct {
   uint16_t flags; /* bit 0: 0-no continuation, 1-continuation */
   int lecoc_fixed_psm_slots;
   bool lecoc_assigned_psm;
+  bool le_coc_mps_present; /* App-requested local LE CoC MPS */
+  uint16_t le_coc_mps;
 } tL2CAP_CFG_INFO;
 
 /* Define a structure to hold the configuration parameter for LE L2CAP

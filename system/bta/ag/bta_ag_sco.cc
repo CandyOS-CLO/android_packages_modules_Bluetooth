@@ -554,6 +554,9 @@ void bta_ag_create_sco(tBTA_AG_SCB* p_scb, bool is_orig) {
     p_scb->codec_fallback = false;
     /* Force AG to send +BCS for the next audio connection. */
     p_scb->codec_updated = true;
+    /* Reflect the codec actually used for this SCO connection so that
+     * BTA_AG_CODEC_EVT reports CVSD instead of the stale pre-fallback codec. */
+    p_scb->sco_codec = BTM_SCO_CODEC_CVSD;
     /* reset to CVSD S4 settings as the preferred */
     p_scb->codec_cvsd_settings = BTA_AG_SCO_CVSD_SETTINGS_S4;
     /* Reset mSBC settings to T2 for the next audio connection */

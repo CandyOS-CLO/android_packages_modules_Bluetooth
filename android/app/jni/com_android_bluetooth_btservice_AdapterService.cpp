@@ -1651,6 +1651,15 @@ static void requestMaximumTxDataLengthNative(JNIEnv* env, jobject /* obj */, jby
   sBluetoothSocketInterface->request_max_tx_data_length(bd_addr);
 }
 
+static jboolean setLeCocMpsNative(JNIEnv* /* env */, jobject /* obj */, jint callingUid,
+                                  jint mps) {
+  if (!sBluetoothSocketInterface || !sBluetoothSocketInterface->set_le_coc_mps) {
+    return JNI_FALSE;
+  }
+
+  return sBluetoothSocketInterface->set_le_coc_mps(callingUid, mps) ? JNI_TRUE : JNI_FALSE;
+}
+
 static int getMetricIdNative(JNIEnv* env, jobject /* obj */, jbyteArray address) {
   log::verbose("");
   if (!sBluetoothInterface) {
@@ -2034,6 +2043,7 @@ static int register_com_android_bluetooth_btservice_AdapterService(JNIEnv* env) 
            reinterpret_cast<void*>(createSocketChannelNative)},
           {"requestMaximumTxDataLengthNative", "([B)V",
            reinterpret_cast<void*>(requestMaximumTxDataLengthNative)},
+          {"setLeCocMpsNative", "(II)Z", reinterpret_cast<void*>(setLeCocMpsNative)},
           {"allowLowLatencyAudioNative", "(Z[B)Z",
            reinterpret_cast<void*>(allowLowLatencyAudioNative)},
           {"metadataChangedNative", "([BI[B)V", reinterpret_cast<void*>(metadataChangedNative)},

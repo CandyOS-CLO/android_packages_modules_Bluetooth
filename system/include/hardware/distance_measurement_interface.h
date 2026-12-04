@@ -56,6 +56,9 @@ public:
   virtual void StopDistanceMeasurement(uint32_t session_id, RawAddress raw_address,
                                        uint8_t method) = 0;
   virtual void SetCsParams(RawAddress raw_address, int mSightType, int mLocationType, int mCsSecurityLevel, int mFrequency, int mDuration) = 0;
+  virtual bool IsCsSetupInProgress(RawAddress raw_address) = 0;
+  virtual void RegisterCsSetupCompleteCallback(
+          std::function<void(RawAddress)> callback) = 0;
 };
 
 #endif /* ANDROID_INCLUDE_DISTANCE_MEASUREMENT_INTERFACE_H */

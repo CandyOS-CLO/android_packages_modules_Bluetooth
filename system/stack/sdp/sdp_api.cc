@@ -125,8 +125,8 @@ bool SDP_CancelServiceSearch(const tSDP_DISCOVERY_DB* p_db) {
     return false;
   }
 
-  sdp_disconnect(p_ccb, tSDP_STATUS::SDP_CANCEL);
   p_ccb->disc_state = SDP_DISC_WAIT_CANCEL;
+  sdp_disconnect(p_ccb, tSDP_STATUS::SDP_CANCEL);
   return true;
 }
 

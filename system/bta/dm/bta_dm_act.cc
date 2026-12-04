@@ -1383,8 +1383,8 @@ static void bta_dm_set_eir(char* local_name) {
  *                  Note, handle equals to 0 means to find a vacant
  *                  from list.
  *
- * Returns          Index of array
- *                  bta_dm_cb.bta_custom_uuid[BTA_EIR_SERVER_NUM_CUSTOM_UUID]
+ * Returns          Index of array, or BTA_EIR_SERVER_NUM_CUSTOM_UUID when no
+ *                  matching or vacant entry is found
  *
  ******************************************************************************/
 static uint8_t bta_dm_get_cust_uuid_index(uint32_t handle) {
@@ -1408,19 +1408,21 @@ static uint8_t bta_dm_get_cust_uuid_index(uint32_t handle) {
  *
  * Description      Update custom uuid with given value
  *
- * Returns          None
+ * Returns          true if the UUID was updated, false if the index is invalid
  *
  ******************************************************************************/
-static void bta_dm_update_cust_uuid(uint8_t c_uu_idx, const Uuid& uuid, uint32_t handle) {
+static bool bta_dm_update_cust_uuid(uint8_t c_uu_idx, const Uuid& uuid, uint32_t handle) {
 #if (BTA_EIR_SERVER_NUM_CUSTOM_UUID > 0)
   if (c_uu_idx < BTA_EIR_SERVER_NUM_CUSTOM_UUID) {
     tBTA_CUSTOM_UUID& curr = bta_dm_cb.bta_custom_uuid[c_uu_idx];
     curr.custom_uuid = uuid;
     curr.handle = handle;
-  } else {
-    log::error("invalid uuid index {}", c_uu_idx);
+    return true;
   }
+
+  log::error("invalid uuid index {}", c_uu_idx);
 #endif
+  return false;
 }
 
 /*******************************************************************************
@@ -1435,17 +1437,17 @@ static void bta_dm_update_cust_uuid(uint8_t c_uu_idx, const Uuid& uuid, uint32_t
 void bta_dm_eir_update_cust_uuid(const tBTA_CUSTOM_UUID& curr, bool adding) {
   log::verbose("");
 #if (BTA_EIR_SERVER_NUM_CUSTOM_UUID > 0)
-  uint8_t c_uu_idx = 0;
+  bool updated = false;
   if (adding) {
-    c_uu_idx = bta_dm_get_cust_uuid_index(0);  // find a vacant from uuid list
-    bta_dm_update_cust_uuid(c_uu_idx, curr.custom_uuid, curr.handle);
+    uint8_t c_uu_idx = bta_dm_get_cust_uuid_index(0);  // find a vacant from uuid list
+    updated = bta_dm_update_cust_uuid(c_uu_idx, curr.custom_uuid, curr.handle);
   } else {
-    c_uu_idx = bta_dm_get_cust_uuid_index(curr.handle);  // find the uuid from uuid list
-    bta_dm_update_cust_uuid(c_uu_idx, curr.custom_uuid, 0);
+    uint8_t c_uu_idx = bta_dm_get_cust_uuid_index(curr.handle);  // find the uuid from uuid list
+    updated = bta_dm_update_cust_uuid(c_uu_idx, curr.custom_uuid, 0);
   }
 
-  // Update EIR when UUIDs are changed
-  if (c_uu_idx <= BTA_EIR_SERVER_NUM_CUSTOM_UUID) {
+  // Update EIR only when the UUID table was changed.
+  if (updated) {
     bta_dm_set_eir(NULL);
   }
 #endif

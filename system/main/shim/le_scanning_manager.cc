@@ -426,8 +426,10 @@ void BleScannerInterfaceImpl::TransferSync(RawAddress address, uint16_t service_
   if (p_acl == NULL ||
       !HCI_LE_PERIODIC_ADVERTISING_SYNC_TRANSFER_RECIPIENT(p_acl->peer_le_features)) {
     log::error("[PAST] Remote doesn't support PAST");
-    scanning_callbacks_->OnPeriodicSyncTransferred(
-            pa_source, static_cast<uint8_t>(tBTM_STATUS::BTM_MODE_UNSUPPORTED), address);
+    do_in_jni_thread(base::BindOnce(&ScanningCallbacks::OnPeriodicSyncTransferred,
+                                    base::Unretained(scanning_callbacks_), pa_source,
+                                    static_cast<uint8_t>(tBTM_STATUS::BTM_MODE_UNSUPPORTED),
+                                    address));
     return;
   }
 
@@ -447,8 +449,10 @@ void BleScannerInterfaceImpl::TransferSetInfo(RawAddress address, uint16_t servi
   if (p_acl == NULL ||
       !HCI_LE_PERIODIC_ADVERTISING_SYNC_TRANSFER_RECIPIENT(p_acl->peer_le_features)) {
     log::error("[PAST] Remote doesn't support PAST");
-    scanning_callbacks_->OnPeriodicSyncTransferred(
-            pa_source, static_cast<uint8_t>(tBTM_STATUS::BTM_MODE_UNSUPPORTED), address);
+    do_in_jni_thread(base::BindOnce(&ScanningCallbacks::OnPeriodicSyncTransferred,
+                                    base::Unretained(scanning_callbacks_), pa_source,
+                                    static_cast<uint8_t>(tBTM_STATUS::BTM_MODE_UNSUPPORTED),
+                                    address));
     return;
   }
 

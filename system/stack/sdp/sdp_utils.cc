@@ -391,12 +391,25 @@ tCONN_CB* sdpu_allocate_ccb(void) {
  * Returns          void
  *
  ******************************************************************************/
-void sdpu_callback(const tCONN_CB& ccb, tSDP_REASON reason) {
-  if (ccb.p_cb) {
-    (ccb.p_cb)(ccb.device_address, reason);
-  } else if (ccb.complete_callback) {
-    ccb.complete_callback.Run(ccb.device_address, reason);
+void sdpu_callback(tCONN_CB& ccb, tSDP_REASON reason) {
+  if (ccb.con_state == tSDP_STATE::COMPLETING) {
+    return;
   }
+
+  // Completion may call back into SDP. Keep the slot owned and consume both
+  // callback forms before calling out, so reentry cannot complete it twice.
+  const tSDP_STATE state = ccb.con_state;
+  const RawAddress address = ccb.device_address;
+  auto* callback = std::exchange(ccb.p_cb, nullptr);
+  auto complete_callback = std::move(ccb.complete_callback);
+  ccb.complete_callback.Reset();
+  ccb.con_state = tSDP_STATE::COMPLETING;
+  if (callback != nullptr) {
+    callback(address, reason);
+  } else if (complete_callback) {
+    complete_callback.Run(address, reason);
+  }
+  ccb.con_state = state;
 }
 
 /*******************************************************************************
@@ -409,6 +422,11 @@ void sdpu_callback(const tCONN_CB& ccb, tSDP_REASON reason) {
  *
  ******************************************************************************/
 void sdpu_release_ccb(tCONN_CB& ccb) {
+  // A callback can cancel other requests sharing this CID. Its caller still
+  // owns this CCB and will finish cleanup after the callback returns.
+  if (ccb.con_state == tSDP_STATE::COMPLETING) {
+    return;
+  }
   /* Ensure timer is stopped */
   alarm_cancel(ccb.sdp_conn_timer);
 
@@ -467,7 +485,9 @@ uint16_t sdpu_get_active_ccb_cid(const RawAddress& bd_addr) {
   for (uint16_t xx = 0; xx < SDP_MAX_CONNECTIONS; xx++, p_ccb++) {
     if ((p_ccb->con_state == tSDP_STATE::CONN_SETUP) ||
         (p_ccb->con_state == tSDP_STATE::CFG_SETUP) ||
-        (p_ccb->con_state == tSDP_STATE::CONNECTED)) {
+        (p_ccb->con_state == tSDP_STATE::CONNECTED) ||
+        (p_ccb->con_state == tSDP_STATE::DISCONNECTING) ||
+        (p_ccb->con_state == tSDP_STATE::COMPLETING)) {
       if (p_ccb->con_flags & SDP_FLAGS_IS_ORIG && p_ccb->device_address == bd_addr) {
         return p_ccb->connection_id;
       }
@@ -480,30 +500,28 @@ uint16_t sdpu_get_active_ccb_cid(const RawAddress& bd_addr) {
 
 /*******************************************************************************
  *
- * Function         sdpu_process_pend_ccb
+ * Function         sdpu_find_pending_ccb
  *
- * Description      This function process if any sdp ccb pending for connection
- *                  and reuse the same connection id
+ * Description      Find pending discovery work without activating it. The
+ *                  current request must complete before the next one starts.
  *
- *                  tCONN_CB&: connection control block that trigget the process
+ *                  cid: original L2CAP channel identifier
  *
- * Returns          returns true if any pending ccb, else false.
+ * Returns          Pending CCB, or nullptr if none exists.
  *
  ******************************************************************************/
-bool sdpu_process_pend_ccb_same_cid(const tCONN_CB& ccb) {
+tCONN_CB* sdpu_find_pending_ccb(uint16_t cid) {
   tCONN_CB* p_ccb = sdp_cb.ccb;
 
   // Look through each connection control block for active sdp on given remote
   for (uint16_t xx = 0; xx < SDP_MAX_CONNECTIONS; xx++, p_ccb++) {
     if ((p_ccb->con_state == tSDP_STATE::CONN_PEND) &&
-        (p_ccb->connection_id == ccb.connection_id) && (p_ccb->con_flags & SDP_FLAGS_IS_ORIG)) {
-      p_ccb->con_state = tSDP_STATE::CONNECTED;
-      sdp_disc_connected(p_ccb);
-      return true;
+        (p_ccb->connection_id == cid) && (p_ccb->con_flags & SDP_FLAGS_IS_ORIG)) {
+      return p_ccb;
     }
   }
   // No pending SDP channel for this remote
-  return false;
+  return nullptr;
 }
 
 /*******************************************************************************

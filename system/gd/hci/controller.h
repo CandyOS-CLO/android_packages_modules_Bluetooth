@@ -29,10 +29,12 @@ class Controller {
 public:
   static constexpr uint64_t kDefaultEventMask = 0x3dbfffffffffffff;
   static constexpr uint64_t kDefaultEventMaskPage2 = 0x0000000002000000;
-  static constexpr uint64_t kHdtEventMaskPage2 = 0xc000000000000000;
+  static constexpr uint64_t kHdtEventMaskPage2 = 0x000000000C000000;
   static constexpr uint64_t kDefaultLeEventMask = 0x000004077f02fe7f;
   static constexpr uint64_t kLeCSEventMask = 0x0007f80000000000;
-  static constexpr uint64_t kLeHDTEventMask = 0xfff0000000000000;
+  // Bit 56 = DATA_LENGTH_CHANGE_V2 (0x39), Bit 57 = LE_CIS_ESTABLISHED_V3 (0x3A),
+  // Bit 58 = LE_CREATE_BIG_COMPLETE_V2 (0x3B), Bit 63 = LE_TEST_REPORT_HDT_LINK_QUALITY
+  static constexpr uint64_t kLeHDTEventMask = 0x8780000000000000;
 
   Controller() = default;
   virtual ~Controller() = default;

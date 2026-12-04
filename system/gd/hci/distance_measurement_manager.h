@@ -136,6 +136,9 @@ public:
                                          uint16_t conn_interval) = 0;
   virtual void SetCsParams(const Address&, uint16_t connection_handle, int mSightType, int mLocationType,
                    int mCsSecurityLevel, int mFrequency, int mDuration) = 0;
+  virtual bool IsCsSetupInProgress(const Address& address) = 0;
+  virtual void RegisterCsSetupCompleteCallback(
+          std::function<void(const Address&)> callback) = 0;
 };
 
 }  // namespace hci

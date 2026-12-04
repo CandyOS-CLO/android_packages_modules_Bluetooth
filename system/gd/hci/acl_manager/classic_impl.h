@@ -68,6 +68,8 @@ struct classic_impl {
             handler_->BindOn(this, &classic_impl::on_classic_disconnect),
             handler_->BindOn(this, &classic_impl::on_incoming_connection),
             handler_->BindOn(this, &classic_impl::on_read_remote_version_information));
+    acl_scheduler_.SetConnectionCheckCallback(
+            [this](Address address) { return is_classic_link_already_connected(address); });
   }
 
   ~classic_impl() {

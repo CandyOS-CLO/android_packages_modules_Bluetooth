@@ -1156,7 +1156,11 @@ class BassClientStateMachine extends StateMachine {
     }
 
     /** Internal periodic Advertising manager callback */
-    private static final class PACallback extends IPeriodicAdvertisingCallback.Stub {
+    private final class PACallback extends IPeriodicAdvertisingCallback.Stub {
+        private static final int BTM_MODE_UNSUPPORTED = 4;
+        private static final int SYNC_TRANSFER_RETRY_DELAY_MS = 750;
+        private boolean mSyncTransferRetried = false;
+
         @Override
         public void onSyncEstablished(
                 int unused1,
@@ -1178,6 +1182,22 @@ class BassClientStateMachine extends StateMachine {
         @Override
         public void onSyncTransferred(BluetoothDevice device, int status) {
             Log.i(TAG, "onSyncTransferred: device=" + device + ", status =" + status);
+            //For device reconnection and resume broadcast scenario, read remote
+            //LE Feature may not done, retry PAST with delay
+            if (status == BTM_MODE_UNSUPPORTED && !mSyncTransferRetried) {
+                mSyncTransferRetried = true;
+                getHandler().postDelayed(
+                        () -> {
+                            if (getCurrentState() instanceof Connected
+                                    && !mBluetoothLeBroadcastReceiveStates.isEmpty()) {
+                                processPASyncState(mBluetoothLeBroadcastReceiveStates
+                                        .values().iterator().next());
+                            }
+                        },
+                        SYNC_TRANSFER_RETRY_DELAY_MS);
+            } else if (status == 0) {
+                mSyncTransferRetried = false;
+            }
         }
     }
 
