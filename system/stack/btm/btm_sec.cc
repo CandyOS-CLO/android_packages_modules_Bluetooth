@@ -983,27 +983,15 @@ tBTM_STATUS btm_set_encryption(const RawAddress& bd_addr, tBT_TRANSPORT transpor
   tSECURITY_STATE& state = (transport == BT_TRANSPORT_LE) ? p_device->sec_rec.le_link
                                                           : p_device->sec_rec.classic_link;
 
-  if (com_android_bluetooth_flags_force_encryption_post_successful_pairing()) {
-    // Always push the encryption request, so that .callback and .ref will be used while processing
-    // btm_sec_check_pending_enc_req() when encryption is completed.
+  /* Enqueue security request if security is active */
+  if (p_device->sec_rec.p_callback || state != tSECURITY_STATE::IDLE) {
+    log::warn("Request enqueued, state: {}", security_state_text(state));
     btm_sec_queue_encrypt_request(bd_addr, transport, sec_act, p_callback, p_ref_data);
-    if (p_device->sec_rec.is_security_state_encrypting() || state != tSECURITY_STATE::IDLE) {
-      log::warn(
-              "Encryption already in progress, pushing this encryption request, bd_addr: {}, "
-              "state: {}",
-              bd_addr, security_state_text(state));
-      return tBTM_STATUS::BTM_CMD_STARTED;
-    }
-  } else {
-    /* Enqueue security request if security is active */
-    if (p_device->sec_rec.p_callback || state != tSECURITY_STATE::IDLE) {
-      log::warn("Request enqueued, state: {}", security_state_text(state));
-      btm_sec_queue_encrypt_request(bd_addr, transport, sec_act, p_callback, p_ref_data);
-      return tBTM_STATUS::BTM_CMD_STARTED;
-    }
-    p_device->sec_rec.p_callback = p_callback;
-    p_device->sec_rec.p_ref_data = p_ref_data;
+    return tBTM_STATUS::BTM_CMD_STARTED;
   }
+  p_device->sec_rec.p_callback = p_callback;
+  p_device->sec_rec.p_ref_data = p_ref_data;
+
   p_device->sec_rec.security_required |= (BTM_SEC_IN_AUTHENTICATE | BTM_SEC_IN_ENCRYPT);
   p_device->outgoing = false;
 
@@ -1044,10 +1032,6 @@ tBTM_STATUS btm_set_encryption(const RawAddress& bd_addr, tBT_TRANSPORT transpor
       if (p_callback) {
         log::debug("Executing encryption callback peer:{} transport:{}", bd_addr,
                    bt_transport_text(transport));
-        if (com_android_bluetooth_flags_force_encryption_post_successful_pairing()) {
-          do_in_main_thread(base::BindOnce(p_callback, bd_addr, transport, p_ref_data, rc));
-          break;
-        }
         p_device->sec_rec.p_callback = nullptr;
         do_in_main_thread(
                 base::BindOnce(p_callback, bd_addr, transport, p_device->sec_rec.p_ref_data, rc));
@@ -3356,6 +3340,18 @@ void btm_sec_encrypt_change(uint16_t handle, tHCI_STATUS status, uint8_t encr_en
     if (encr_enable == HCI_ENCRYPT_MODE_ON) {
       encryption_algo =
               (transport == BT_TRANSPORT_LE) ? EncryptionAlgorithm::AES : EncryptionAlgorithm::E0;
+
+      // Claiming HCI_ENCRYPT_MODE_ON while using BR/EDR transport implies using E0 encryption.
+      // If the stored properties indicate that we should be using AES-CCM (i.e. that we were using
+      // Secure Connections mode previously), then this is a downgrade.
+      if (transport == BT_TRANSPORT_BR_EDR) {
+        if (btm_sec_is_enc_algo_downgrade(handle, 0, 0)) {
+          acl_set_disconnect_reason(HCI_ERR_HOST_REJECT_SECURITY);
+          btm_sec_send_hci_disconnect(p_device, HCI_ERR_AUTH_FAILURE, handle,
+                                      "attempted to downgrade from Secure Connections mode");
+          return;
+        }
+      }
     } else if (encr_enable == HCI_ENCRYPT_MODE_ON_BR_EDR_AES_CCM) {
       encryption_algo = EncryptionAlgorithm::AES;  // this is for BR/EDR
       if (transport == BT_TRANSPORT_LE) {
@@ -4888,13 +4884,12 @@ static void btm_sec_auth_timer_timeout(RawAddress bd_addr) {
      * until the next pairing-state-idle transition or link teardown. */
     p_device->sec_rec.classic_link = tSECURITY_STATE::IDLE;
 
-    tBTM_SEC_CALLBACK* p_callback = p_device->sec_rec.p_callback;
-    p_device->sec_rec.p_callback = NULL;
-
-    if (p_callback != nullptr) {
-      (*p_callback)(p_device->bd_addr, BT_TRANSPORT_BR_EDR,
-                                       p_device->sec_rec.p_ref_data, tBTM_STATUS::BTM_SUCCESS);
-    }
+    /* Complete via btm_sec_dev_rec_cback_event() rather than invoking
+     * p_callback directly: it also calls btm_sec_check_pending_reqs(), which
+     * resubmits any service access request (e.g. an incoming RFCOMM SABME)
+     * that was deferred into service_access_q_ while classic_link was
+     * WAIT_AUTH_DELAY. Without it that request is never retried. */
+    btm_sec_dev_rec_cback_event(p_device, tBTM_STATUS::BTM_SUCCESS, false);
   } else if (p_device->sec_rec.classic_link == tSECURITY_STATE::AUTHENTICATING) {
     log::info("device is in the process of authenticating");
   } else if (p_device->hci_handle == HCI_INVALID_HANDLE) {

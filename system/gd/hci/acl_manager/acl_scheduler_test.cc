@@ -25,8 +25,12 @@
 #include <future>
 #include <utility>
 
+#include "common/bind.h"
 #include "hci/address.h"
 #include "os/thread.h"
+#ifdef USE_FAKE_TIMERS
+#include "os/fake_timer/fake_timerfd.h"
+#endif
 
 #define TEST_BT com::android::bluetooth::flags
 
@@ -70,6 +74,15 @@ protected:
 
     delete client_handler_;
     delete thread_;
+#ifdef USE_FAKE_TIMERS
+    os::fake_timer::fake_timerfd_reset();
+#endif
+  }
+
+  void advance_fake_timers(uint64_t ms) {
+#ifdef USE_FAKE_TIMERS
+    client_handler_->Post(common::BindOnce(os::fake_timer::fake_timerfd_advance, ms));
+#endif
   }
 
   common::ContextualOnceCallback<void(std::string)> impossibleCallbackTakingString() {
@@ -413,6 +426,208 @@ TEST_F(AclSchedulerTest, CancelQueuedConnectionCallback) {
   EXPECT_THAT(future, IsSet());
 }
 
+TEST_F(AclSchedulerTest, CancelUnknownIncomingConnectionClearsStaleEntry) {
+  auto promise = std::promise<void>{};
+  auto future = promise.get_future();
+
+  // an incoming connection arrives (its Accept Connection Request will fail)
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+
+  // an unrelated RNR to a different peer is enqueued and blocked by address1's presence
+  acl_scheduler_->EnqueueRemoteNameRequest(address2, promiseCallback(std::move(promise)),
+                                           impossibleCallback());
+  EXPECT_THAT(future.wait_for(timeout), std::future_status::timeout);
+
+  // CancelAclConnection is invoked for address1, which only has a pending incoming registration.
+  // It is not an outgoing/queued connection, so the existing matcher finds nothing ...
+  acl_scheduler_->CancelAclConnection(address1, impossibleCallback(), impossibleCallback());
+
+  // ... but it must still clear the stale incoming registration and unblock the queue.
+  EXPECT_THAT(future, IsSet());
+}
+
+// Page/accept collisions: an incoming request from a peer we are already paging.
+
+TEST_F(AclSchedulerTest, IncomingWithoutOutgoingAcceptsImmediately) {
+  auto promise = std::promise<void>{};
+  auto future = promise.get_future();
+
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(promise)),
+                                                  impossibleCallback(), impossibleCallback());
+
+  EXPECT_THAT(future, IsSet());
+}
+
+TEST_F(AclSchedulerTest, IncomingDropsQueuedOutgoingToSamePeerAndAccepts) {
+  auto accepted = std::promise<void>{};
+  auto accepted_future = accepted.get_future();
+  auto promise2 = std::promise<void>{};
+  auto future2 = promise2.get_future();
+
+  // address2 is on the wire; the connection to address1 only sits in the queue
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2, emptyCallback());
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, impossibleCallback());
+
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(accepted)),
+                                                  impossibleCallback(), impossibleCallback());
+  EXPECT_THAT(accepted_future, IsSet());
+
+  // the dropped entry never runs, whatever completes afterwards
+  acl_scheduler_->ReportAclConnectionCompletion(address2, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString());
+  acl_scheduler_->ReportAclConnectionCompletion(address1, impossibleCallback(), emptyCallback(),
+                                                impossibleCallbackTakingString());
+  acl_scheduler_->EnqueueOutgoingAclConnection(address3, promiseCallback(std::move(promise2)));
+  EXPECT_THAT(future2, IsSet());
+}
+
+// Controller resolves the collision itself: the outgoing page ends with Controller Busy.
+TEST_F(AclSchedulerTest, CollisionOutgoingFailsThenIncomingIsAcceptedWithoutCancel) {
+  auto accepted = std::promise<void>{};
+  auto accepted_future = accepted.get_future();
+  auto promise_in = std::promise<void>{};
+  auto future_in = promise_in.get_future();
+
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(accepted)),
+                                                  impossibleCallback(), impossibleCallback());
+
+  // the accept is held back while our own page is at the controller
+  EXPECT_THAT(accepted_future.wait_for(timeout), std::future_status::timeout);
+
+  // Connection Complete with a failure status (Controller Busy) is matched to the outgoing
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString(),
+                                                /* succeeded = */ false);
+  EXPECT_THAT(accepted_future, IsSet());
+
+  // the pending incoming survived, so its own Connection Complete is reported as incoming
+  acl_scheduler_->ReportAclConnectionCompletion(address1, impossibleCallback(),
+                                                promiseCallback(std::move(promise_in)),
+                                                impossibleCallbackTakingString());
+  EXPECT_THAT(future_in, IsSet());
+}
+
+// Our page wins: the incoming is rejected and its registration dropped.
+TEST_F(AclSchedulerTest, CollisionOutgoingSucceedsThenIncomingIsRejected) {
+  auto rejected = std::promise<void>{};
+  auto rejected_future = rejected.get_future();
+  auto promise_next = std::promise<void>{};
+  auto future_next = promise_next.get_future();
+
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2, promiseCallback(std::move(promise_next)));
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, impossibleCallback(),
+                                                  promiseCallback(std::move(rejected)),
+                                                  impossibleCallback());
+
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString(),
+                                                /* succeeded = */ true);
+  EXPECT_THAT(rejected_future, IsSet());
+
+  // no stale incoming registration is left to block the queue
+  EXPECT_THAT(future_next, IsSet());
+}
+
+// The outgoing page never resolves: after the grace period it is cancelled and the incoming is
+// accepted.
+TEST_F(AclSchedulerTest, CollisionUnresolvedOutgoingIsCancelledThenIncomingAccepted) {
+  auto accepted = std::promise<void>{};
+  auto accepted_future = accepted.get_future();
+  auto cancelled = std::promise<void>{};
+  auto cancelled_future = cancelled.get_future();
+  auto promise_in = std::promise<void>{};
+  auto future_in = promise_in.get_future();
+
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(accepted)),
+                                                  impossibleCallback(),
+                                                  promiseCallback(std::move(cancelled)));
+
+  EXPECT_THAT(accepted_future.wait_for(timeout), std::future_status::timeout);
+  advance_fake_timers(600);
+  EXPECT_THAT(accepted_future, IsSet());
+  EXPECT_THAT(cancelled_future, IsSet());
+
+  // the cancelled outgoing completes (Unknown Connection Identifier): the incoming must survive it
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString(),
+                                                /* succeeded = */ false);
+  acl_scheduler_->ReportAclConnectionCompletion(address1, impossibleCallback(),
+                                                promiseCallback(std::move(promise_in)),
+                                                impossibleCallbackTakingString());
+  EXPECT_THAT(future_in, IsSet());
+}
+
+// The user cancels the outgoing while the accept is held back: the accept follows the user's Create
+// Connection Cancel at once, and the fallback timer must not send a second one.
+TEST_F(AclSchedulerTest, CollisionUserCancelReleasesAcceptWithoutSecondCancel) {
+  auto accepted = std::promise<void>{};
+  auto accepted_future = accepted.get_future();
+  auto cancelled = std::promise<void>{};
+  auto cancelled_future = cancelled.get_future();
+  auto promise_in = std::promise<void>{};
+  auto future_in = promise_in.get_future();
+
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(accepted)),
+                                                  impossibleCallback(), impossibleCallback());
+  EXPECT_THAT(accepted_future.wait_for(timeout), std::future_status::timeout);
+
+  acl_scheduler_->CancelAclConnection(address1, promiseCallback(std::move(cancelled)),
+                                      impossibleCallback());
+  EXPECT_THAT(cancelled_future, IsSet());
+  EXPECT_THAT(accepted_future, IsSet());
+
+  // the fallback timer was disarmed with the record: the second Cancel would fail the test
+  advance_fake_timers(600);
+  EXPECT_TRUE(client_handler_->Synchronize(timeout));
+
+  // the cancelled outgoing fails, and the pending incoming survives it
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString(),
+                                                /* succeeded = */ false);
+  acl_scheduler_->ReportAclConnectionCompletion(address1, impossibleCallback(),
+                                                promiseCallback(std::move(promise_in)),
+                                                impossibleCallbackTakingString());
+  EXPECT_THAT(future_in, IsSet());
+}
+
+// The Create Connection fails to even start: the held back accept must not wait for the timer.
+TEST_F(AclSchedulerTest, CollisionOutgoingFailsToStartReleasesAccept) {
+  auto accepted = std::promise<void>{};
+  auto accepted_future = accepted.get_future();
+
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->HandleIncomingConnectionRequest(address1, promiseCallback(std::move(accepted)),
+                                                  impossibleCallback(), impossibleCallback());
+  EXPECT_THAT(accepted_future.wait_for(timeout), std::future_status::timeout);
+
+  acl_scheduler_->ReportOutgoingAclConnectionFailure();
+  EXPECT_THAT(accepted_future, IsSet());
+}
+
+// Accept Connection Request itself failed: the outgoing page is left alone and the queue unblocks.
+TEST_F(AclSchedulerTest, AcceptFailureClearsIncomingWithoutTouchingOutgoing) {
+  auto promise = std::promise<void>{};
+  auto future = promise.get_future();
+
+  acl_scheduler_->RegisterPendingIncomingConnection(address1);
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2, promiseCallback(std::move(promise)));
+  EXPECT_THAT(future.wait_for(timeout), std::future_status::timeout);
+
+  acl_scheduler_->ReportIncomingAcceptFailure(address1);
+  EXPECT_THAT(future, IsSet());
+}
+
 TEST_F(AclSchedulerTest, RemoteNameRequestImmediatelyExecuted) {
   auto promise = std::promise<void>{};
   auto future = promise.get_future();
@@ -533,6 +748,132 @@ TEST_F(AclSchedulerTest, RemoteNameRequestCancellationShouldDequeueNext) {
 
   // so the second request should now have started
   EXPECT_THAT(future, IsSet());
+}
+
+// Tests for RNR promotion on incoming ACL connection.
+// Negative test: the promotion scan (Block 3 in try_dequeue_next_operation) must
+// NOT promote an RNR whose address is NOT in the incoming set, even when another
+// address IS incoming and the outgoing slot is free.
+//
+// Queue state when try_dequeue fires after ACL(address1) completes:
+//   pending: [ ACL(address2), RNR(address3) ]
+//   incoming_set: { address2 }   <- address2, NOT address3
+//   outgoing_entry: empty
+//
+// Block 3 runs (no outgoing entry, incoming_set not empty), scans the queue,
+// finds RNR(address3) but address3 is NOT in incoming_set -> no promotion.
+// ACL(address2) is also blocked by its own incoming connection.
+TEST_F(AclSchedulerTest, DoesNotPromoteRnrIfAddressNotInIncomingSet) {
+  auto rnr_promise = std::promise<void>{};
+  auto rnr_future = rnr_promise.get_future();
+  auto acl2_promise = std::promise<void>{};
+  auto acl2_future = acl2_promise.get_future();
+
+  // ACL(address1) dispatched immediately.
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  // ACL(address2) queued behind address1.
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2,
+                                               promiseCallback(std::move(acl2_promise)));
+  // RNR(address3) queued behind ACL(address2).
+  acl_scheduler_->EnqueueRemoteNameRequest(address3, promiseCallback(std::move(rnr_promise)),
+                                           emptyCallback());
+
+  // Incoming connection for address2, NOT address3 -- RNR(address3) is ineligible.
+  acl_scheduler_->RegisterPendingIncomingConnection(address2);
+
+  // ACL(address1) completes -> outgoing_entry_ becomes empty -> Block 3 runs.
+  // Block 3 scans: ACL(address2) skip, RNR(address3): address3 NOT in incoming_set -> no promotion.
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString());
+
+  // RNR(address3) must NOT be promoted.
+  EXPECT_THAT(rnr_future.wait_for(timeout), std::future_status::timeout)
+      << "RNR(address3) must not be promoted when address3 is not in the incoming set";
+
+  // ACL(address2) must also be blocked by its own incoming connection.
+  EXPECT_THAT(acl2_future.wait_for(timeout), std::future_status::timeout)
+      << "ACL(address2) must be blocked by its own incoming connection";
+}
+
+// Positive test: an RNR sitting behind an unrelated ACL in the queue must be
+// promoted and dispatched as soon as an incoming connection arrives for its
+// address and the head ACL completes.
+//
+// Queue state when try_dequeue_next_operation() fires after ACL(address1) completes:
+//   pending: [ ACL(address2), RNR(address3) ]
+//   incoming_set: { address3 }
+//   outgoing_entry: empty
+//
+// Expected: RNR(address3) is promoted past ACL(address2) and dispatched.
+//           ACL(address2) remains blocked while address3 is still incoming.
+TEST_F(AclSchedulerTest, PromotesRnrFromQueueWhenBehindAcl) {
+  auto rnr_promise = std::promise<void>{};
+  auto rnr_future = rnr_promise.get_future();
+  auto acl2_promise = std::promise<void>{};
+  auto acl2_future = acl2_promise.get_future();
+
+  // 1. Start an outgoing ACL to address1 -- dispatched immediately.
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+
+  // 2. Enqueue a second ACL to address2 -- queued behind address1.
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2,
+                                               promiseCallback(std::move(acl2_promise)));
+
+  // 3. Enqueue an RNR for address3 -- queued behind address2.
+  acl_scheduler_->EnqueueRemoteNameRequest(address3, promiseCallback(std::move(rnr_promise)),
+                                           emptyCallback());
+
+  // 4. An incoming connection arrives from address3, making the RNR eligible.
+  acl_scheduler_->RegisterPendingIncomingConnection(address3);
+
+  // 5. The first ACL (address1) completes -- this triggers try_dequeue_next_operation().
+  //    address1 is NOT in the incoming set, so it is not erased from there.
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString());
+
+  // 6. The RNR for address3 must be promoted past ACL(address2) and dispatched.
+  EXPECT_THAT(rnr_future, IsSet()) << "RNR should be promoted and dispatched from queue";
+
+  // 7. ACL(address2) must still be blocked: incoming_set still contains address3.
+  EXPECT_THAT(acl2_future.wait_for(timeout), std::future_status::timeout)
+      << "ACL for address2 should remain blocked while address3 incoming is pending";
+}
+
+// Verify that after the promoted RNR completes, the previously blocked ACL
+// is eventually dispatched once the incoming connection for address3 resolves.
+TEST_F(AclSchedulerTest, AclUnblockedAfterPromotedRnrCompletes) {
+  auto rnr_promise = std::promise<void>{};
+  auto rnr_future = rnr_promise.get_future();
+  auto acl2_promise = std::promise<void>{};
+  auto acl2_future = acl2_promise.get_future();
+
+  // Build the same queue as PromotesRnrFromQueueWhenBehindAcl.
+  acl_scheduler_->EnqueueOutgoingAclConnection(address1, emptyCallback());
+  acl_scheduler_->EnqueueOutgoingAclConnection(address2,
+                                               promiseCallback(std::move(acl2_promise)));
+  acl_scheduler_->EnqueueRemoteNameRequest(address3, promiseCallback(std::move(rnr_promise)),
+                                           emptyCallback());
+  acl_scheduler_->RegisterPendingIncomingConnection(address3);
+  acl_scheduler_->ReportAclConnectionCompletion(address1, emptyCallback(), impossibleCallback(),
+                                                impossibleCallbackTakingString());
+
+  // RNR is now dispatched (outgoing_entry = RNR(address3)).
+  EXPECT_THAT(rnr_future, IsSet());
+
+  // RNR completes -- outgoing_entry is cleared.
+  acl_scheduler_->ReportRemoteNameRequestCompletion(address3);
+
+  // ACL(address2) must STILL be blocked: address3 is still in the incoming set.
+  EXPECT_THAT(acl2_future.wait_for(timeout), std::future_status::timeout)
+      << "ACL for address2 must remain blocked after RNR completes (address3 still incoming)";
+
+  // The incoming connection for address3 also resolves.
+  acl_scheduler_->ReportAclConnectionCompletion(address3, impossibleCallback(), emptyCallback(),
+                                                impossibleCallbackTakingString());
+
+  // Now the incoming set is empty and outgoing_entry is empty, so ACL(address2) can proceed.
+  EXPECT_THAT(acl2_future, IsSet())
+      << "ACL for address2 should be dispatched after RNR completes and incoming resolves";
 }
 
 }  // namespace

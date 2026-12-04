@@ -705,7 +705,9 @@ static void bta_hh_le_open_cmpl(tBTA_HH_DEV_CB* p_cb) {
       alarm_set_on_mloop(p_cb->notif_watchdog_timer, BTA_HH_LE_NOTIF_WATCHDOG_TIMEOUT_MS,
                          bta_hh_le_notif_watchdog_timeout, p_cb);
     }
-    if (interop_match_name(INTEROP_ENABLE_REMOTE_NOTIFICATIONS, "FeiZhiWee")) {
+    if (interop_match_addr_or_name(INTEROP_ENABLE_REMOTE_NOTIFICATIONS,
+                                    p_cb->link_spec.addrt.bda,
+                                    &btif_storage_get_remote_device_property)) {
       tBTA_HH_LE_RPT* p_rpt = &p_cb->hid_srvc.report[0];
       const gatt::Descriptor* p_desc = find_descriptor_by_short_uuid(p_cb->conn_id,
                                            p_rpt->char_inst_id, GATT_UUID_CHAR_CLIENT_CONFIG);
@@ -1818,11 +1820,16 @@ void bta_hh_le_open_fail(tBTA_HH_DEV_CB* p_cb, const tBTA_HH_DATA* p_data) {
     bta_hh_clear_service_cache(p_cb);
   }
 
-  if (p_cb->status != BTHH_ERR_SDP) {
+  const bool suppress_reconnect =
+          le_close->reason == GATT_CONN_FAILED_ESTABLISHMENT;
+  if (p_cb->status != BTHH_ERR_SDP && !suppress_reconnect) {
     log::debug("gd_acl: Re-adding HID device to acceptlist");
     // gd removes from bg list after failed connection
     // Correct the cached state to allow re-add to acceptlist.
     bta_hh_le_add_dev_bg_conn(p_cb);
+  } else if (suppress_reconnect) {
+    log::warn("Not re-adding HID device {} to acceptlist after connection establishment failure",
+              p_cb->link_spec);
   }
 
   p_cb->disc_active = BTA_HH_LE_DISC_NONE;
@@ -1834,6 +1841,7 @@ void bta_hh_le_open_fail(tBTA_HH_DEV_CB* p_cb, const tBTA_HH_DATA* p_data) {
                           .status = (le_close->reason != GATT_CONN_OK) ? BTHH_ERR : p_cb->status,
                           .handle = p_cb->hid_handle,
                           .scps_supported = p_cb->scps_supported,
+                          .suppress_reconnect = suppress_reconnect,
                   },
   };
 

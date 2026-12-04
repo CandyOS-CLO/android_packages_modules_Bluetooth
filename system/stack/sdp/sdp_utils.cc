@@ -416,6 +416,13 @@ void sdpu_release_ccb(tCONN_CB& ccb) {
   ccb.con_state = tSDP_STATE::IDLE;
   ccb.is_attr_search = false;
 
+  /* Clear identity/callback state so a stale pointer to this now-released CCB
+   * cannot be mistaken for an active connection and redeliver its completion
+   * callback a second time. */
+  ccb.connection_id = 0;
+  ccb.p_cb = nullptr;
+  ccb.complete_callback.Reset();
+
   /* Free the response buffer */
   if (ccb.rsp_list) {
     log::verbose("releasing SDP rsp_list");
@@ -1439,10 +1446,26 @@ uint16_t sdpu_get_attrib_entry_len(const tSDP_ATTRIBUTE* p_attr) {
  ******************************************************************************/
 uint8_t* sdpu_build_partial_attrib_entry(uint8_t* p_out, const tSDP_ATTRIBUTE* p_attr, uint16_t len,
                                          uint16_t* offset) {
-  uint8_t* p_attr_buff = reinterpret_cast<uint8_t*>(osi_malloc(sizeof(uint8_t) * SDP_MAX_ATTR_LEN));
-  sdpu_build_attrib_entry(p_attr_buff, p_attr);
 
   uint16_t attr_len = sdpu_get_attrib_entry_len(p_attr);
+  if (p_attr->len > SDP_MAX_ATTR_LEN) {
+    log::error("attr payload len {} exceeds SDP_MAX_ATTR_LEN", p_attr->len);
+    return p_out;
+  }
+
+  uint8_t* p_attr_buff = reinterpret_cast<uint8_t*>(osi_malloc(attr_len));
+  if (p_attr_buff == nullptr) {
+    log::error("Failed to allocate buffer for attribute entry");
+    return p_out;
+  }
+
+  sdpu_build_attrib_entry(p_attr_buff, p_attr);
+
+  if (*offset >= attr_len) {
+    log::warn("offset({}) >= len({})", *offset, attr_len);
+    osi_free(p_attr_buff);
+    return p_out;
+  }
 
   if (len > SDP_MAX_ATTR_LEN) {
     log::error("len {} exceeds SDP_MAX_ATTR_LEN", len);
@@ -1701,8 +1724,8 @@ void sdpu_set_avrc_target_features(const tSDP_ATTRIBUTE* p_attr, RawAddress bdad
     return;
   }
 
-  bool browsing_supported = ((AVRCP_FEAT_BRW_BIT & avrcp_peer_features) == AVRCP_FEAT_BRW_BIT);
-  bool coverart_supported = ((AVRCP_FEAT_CA_BIT & avrcp_peer_features) == AVRCP_FEAT_CA_BIT);
+  bool browsing_supported = ((AVRCP_FEAT_BRW_BIT & avrcp_peer_features) != 0);
+  bool coverart_supported = ((AVRCP_FEAT_CA_BIT & avrcp_peer_features) != 0);
 
   log::info(
           "SDP AVRCP DB Version 0x{:x}, browse supported {}, cover art supported "
