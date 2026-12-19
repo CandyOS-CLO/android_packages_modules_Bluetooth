@@ -5,7 +5,6 @@ cc_binary {
     srcs: ["gatt_test.cpp"],
 
     include_dirs: [
-        ".",
         "packages/modules/Bluetooth/system/stack/include",
         "packages/modules/Bluetooth/system/include",
         "packages/modules/Bluetooth/system/types",
