@@ -344,7 +344,7 @@ void bta_ag_rfc_do_open(tBTA_AG_SCB* p_scb, const tBTA_AG_DATA& data) {
   bluetooth::metrics::LogRfcommNativeStartEvent(
           p_scb->peer_addr, bluetooth::metrics::EventType::RFCOMM_HFP_AG_CONNECTION, 0);
   get_security_client_interface().BTM_SetSecurityLevel(
-         true, "HFP_AG", BTM_SEC_SERVICE_AG_HANDSFREE , (BTA_SEC_AUTHENTICATE | BTA_SEC_ENCRYPT),
+         true, "HFP_AG", BTM_SEC_SERVICE_AG_HANDSFREE , (BTM_SEC_AUTHENTICATE | BTM_SEC_ENCRYPT),
          BT_PSM_RFCOMM,BTM_SEC_PROTO_RFCOMM, 0);
   int status = RFCOMM_CreateConnectionWithSecurity(
           bta_ag_uuid[p_scb->conn_service], p_scb->peer_scn, false, BTA_AG_MTU, p_scb->peer_addr,

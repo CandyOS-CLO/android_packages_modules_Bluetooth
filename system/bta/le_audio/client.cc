@@ -28,6 +28,7 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <cstddef>
@@ -7921,13 +7922,13 @@ public:
 
   void updateLexAvailableTransportDevices(uint64_t bdAddr) {
     if (bdAddr != 0xFFFFFFFFFFFFFFFF) {
-      uint8_t addr[] = {static_cast<uint8_t>((bdAddr >> 40) & 0xFF),
-                        static_cast<uint8_t>((bdAddr >> 32) & 0xFF),
-                        static_cast<uint8_t>((bdAddr >> 24) & 0xFF),
-                        static_cast<uint8_t>((bdAddr >> 16) & 0xFF),
-                        static_cast<uint8_t>((bdAddr >> 8) & 0xFF),
-                        static_cast<uint8_t>((bdAddr) & 0xFF)};
-      RawAddress rawAddress = RawAddress::FromOctets(addr);
+      std::array<uint8_t, 6> addr = {static_cast<uint8_t>((bdAddr >> 40) & 0xFF),
+                                     static_cast<uint8_t>((bdAddr >> 32) & 0xFF),
+                                     static_cast<uint8_t>((bdAddr >> 24) & 0xFF),
+                                     static_cast<uint8_t>((bdAddr >> 16) & 0xFF),
+                                     static_cast<uint8_t>((bdAddr >> 8) & 0xFF),
+                                     static_cast<uint8_t>((bdAddr) & 0xFF)};
+      RawAddress rawAddress(addr);
       log::info("Updating Transport device {}", rawAddress.ToString());
       auto it = std::find(lexAvailableTransportDevices_.begin(),
           lexAvailableTransportDevices_.end(), rawAddress);

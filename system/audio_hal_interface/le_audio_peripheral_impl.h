@@ -52,6 +52,7 @@ public:
   ::bluetooth::audio::aidl::BluetoothAudioCtrlAck StartRequest(bool is_low_latency) override;
   ::bluetooth::audio::aidl::BluetoothAudioCtrlAck SuspendRequest() override;
   void StopRequest() override;
+  void AudioServerRestart() override {}
   void SetLatencyMode(
           ::aidl::android::hardware::bluetooth::audio::LatencyMode latency_mode) override;
   bool GetPresentationPosition(uint64_t* remote_delay_report_ns, uint64_t* total_bytes_written,
@@ -96,6 +97,7 @@ public:
   ::bluetooth::audio::aidl::BluetoothAudioCtrlAck StartRequest(bool is_low_latency) override;
   ::bluetooth::audio::aidl::BluetoothAudioCtrlAck SuspendRequest() override;
   void StopRequest() override;
+  void AudioServerRestart() override {}
   void SetLatencyMode(
           ::aidl::android::hardware::bluetooth::audio::LatencyMode latency_mode) override;
   bool GetPresentationPosition(uint64_t* remote_delay_report_ns, uint64_t* total_bytes_read,

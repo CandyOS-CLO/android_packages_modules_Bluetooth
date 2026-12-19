@@ -1837,6 +1837,8 @@ template <>
 struct formatter<bluetooth::le_audio::types::CisType>
     : enum_formatter<bluetooth::le_audio::types::CisType> {};
 template <>
+struct formatter<bluetooth::le_audio::types::CisState> : ostream_formatter {};
+template <>
 struct formatter<bluetooth::le_audio::types::LeAudioConfigurationStrategy>
     : enum_formatter<bluetooth::le_audio::types::LeAudioConfigurationStrategy> {};
 template <>

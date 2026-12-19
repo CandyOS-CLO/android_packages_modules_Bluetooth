@@ -621,7 +621,7 @@ struct DistanceMeasurementManagerImpl::impl : bluetooth::hal::RangingHalCallback
             !controller_->IsSupported(OpCode::READ_RSSI)) {
           log::warn("Controller does not support RSSI distance measurement");
           distance_measurement_callbacks_->OnDistanceMeasurementStopped(
-                  address, REASON_FEATURE_NOT_SUPPORTED_LOCAL, method);
+                  address, session_id, REASON_FEATURE_NOT_SUPPORTED_LOCAL, method);
           return;
         }
         if (rssi_trackers.find(address) == rssi_trackers.end()) {

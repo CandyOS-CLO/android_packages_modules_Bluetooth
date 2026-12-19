@@ -201,7 +201,7 @@ uint8_t* PrepareSetEncoderLimitsPayload(tBTM_BLE_SET_ENCODER_LIMITS_PARAM* param
 void UpdateEncoderParams(uint8_t cig_id, uint8_t cis_id, std::vector<uint8_t> encoder_limit_params,
                          uint8_t encoder_mode) {
   if (encoder_limit_params.size() < ENCODER_LIMITS_PARAMS_SIZE) {
-    log::warn("Not enough encoder parameters: {}", encoder_limit_params.size());
+    bluetooth::log::warn("Not enough encoder parameters: {}", encoder_limit_params.size());
     return;
   }
 
@@ -285,7 +285,7 @@ void parseVSMetadata(const std::vector<uint8_t>& metadata, uint8_t cig_id, uint8
   while (end - p >= 2) {
     uint8_t ltv_len = *p++;
     if (ltv_len == 0 || ltv_len > end - p) {
-      log::warn("Malformed metadata");
+      bluetooth::log::warn("Malformed metadata");
       return;
     }
     const uint8_t* ltv_end = p + ltv_len;
@@ -300,7 +300,7 @@ void parseVSMetadata(const std::vector<uint8_t>& metadata, uint8_t cig_id, uint8
     while (ltv_end - p >= 2) {
       uint8_t vs_len = *p++;
       if (vs_len == 0 || vs_len > ltv_end - p) {
-        log::warn("Malformed vendor specific metadata");
+        bluetooth::log::warn("Malformed vendor specific metadata");
         break;
       }
       const uint8_t* vs_end = p + vs_len;
@@ -308,7 +308,7 @@ void parseVSMetadata(const std::vector<uint8_t>& metadata, uint8_t cig_id, uint8
       if (*p == LTV_TYPE_VS_METADATA_FE) {
         std::vector<uint8_t> vs_metadata(p + 1, vs_end);
         if (ase->state != AseState::BTA_LE_AUDIO_ASE_STATE_STREAMING) {
-          log::info("Cache vendor specific metadata until encoder is up");
+          bluetooth::log::info("Cache vendor specific metadata until encoder is up");
           ase->vs_metadata = std::move(vs_metadata);
           ase->is_vsmetadata_available = true;
         } else if (!bluetooth::os::GetSystemPropertyBool(
