@@ -163,9 +163,8 @@ public final class ScanResult implements Parcelable, Attributable {
      * @param scanRecord Scan record including both advertising data and scan response data.
      * @param timestampNanos Timestamp at which the scan result was observed.
      * @param addressType addressType for the Scan result
-     *
-     *@hide
      */
+    @Hide
     public ScanResult(BluetoothDevice device, int addressType, int eventType, int primaryPhy,
             int secondaryPhy,
             int advertisingSid, int txPower, int rssi, int periodicAdvertisingInterval,
@@ -350,10 +349,7 @@ public final class ScanResult implements Parcelable, Attributable {
         return mPeriodicAdvertisingInterval;
     }
 
-    /**
-     *
-     *@hide
-     */
+    @Hide
     @RequiresNoPermission
     public int getAddressType() {
         return mAddressType;

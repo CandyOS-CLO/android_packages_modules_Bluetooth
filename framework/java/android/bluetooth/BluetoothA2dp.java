@@ -571,8 +571,8 @@ public final class BluetoothA2dp implements BluetoothProfile {
      * Checks if Avrcp device supports the absolute volume feature.
      *
      * @return true if device supports absolute volume
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean isAvrcpAbsoluteVolumeSupported() {
         Log.d(TAG, "isAvrcpAbsoluteVolumeSupported");

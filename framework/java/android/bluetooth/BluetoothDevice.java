@@ -335,8 +335,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
      * related issue is observed.
      * <p>Always contains the extra fields {@link #EXTRA_NAME}.
      * <p>Requires {@link android.Manifest.permission#BLUETOOTH} to receive.
-     * @hide
-     **/
+      */
+     @Hide
 
     @SdkConstant(SdkConstantType.BROADCAST_INTENT_ACTION)
     public static final String ACTION_REMOTE_ISSUE_OCCURRED  =
@@ -453,8 +453,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
      * <p>Always contains the extra fields {@link #EXTRA_TWS_PLUS_DEVICE1},
      * {@link #EXTRA_TWS_PLUS_DEVICE2}.
      * <p>Requires {@link android.Manifest.permission#BLUETOOTH} to receive.
-     * @hide
      */
+    @Hide
     @SdkConstant(SdkConstantType.BROADCAST_INTENT_ACTION)
     public static final String ACTION_TWS_PLUS_DEVICE_PAIR =
             "android.bluetooth.device.action.TWS_PLUS_DEVICE_PAIR";
@@ -475,64 +475,64 @@ public final class BluetoothDevice implements Parcelable, Attributable {
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED}
      * intents. It contains the type of IOT issue that occurred.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_ISSUE_TYPE = "android.bluetooth.qti.extra.ERROR_TYPE";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the details of details of the issue.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_ERROR_CODE = "android.bluetooth.qti.extra.ERROR_CODE";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the SoC event mask when issue occurred.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_ERROR_EVENT_MASK = "android.bluetooth.qti.extra.ERROR_EVENT_MASK";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the LMP Version of IOT device.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_LMP_VERSION = "android.bluetooth.qti.extra.EXTRA_LMP_VERSION";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the LMP Sub Version of IOT device.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_LMP_SUBVER = "android.bluetooth.qti.extra.EXTRA_LMP_SUBVER";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the Manufacturer ID of IOT device.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_MANUFACTURER = "android.bluetooth.qti.extra.EXTRA_MANUFACTURER";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the Power level.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_POWER_LEVEL = "android.bluetooth.qti.extra.EXTRA_POWER_LEVEL";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the Link Quality of the connection.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_LINK_QUALITY = "android.bluetooth.qti.extra.EXTRA_LINK_QUALITY";
 
     /**
      * Used as a String extra field in {@link #ACTION_REMOTE_ISSUE_OCCURRED} intents.
      * It contains the coutnt of glitches occured since last broadcast.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_GLITCH_COUNT = "android.bluetooth.qti.extra.EXTRA_GLITCH_COUNT";
 
     /**
@@ -616,8 +616,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
     /**
      * Used as a String extra field in {@link #ACTION_TWS+_DEVICE_PAIR}
      * intents. It contains the first TWS+ earbud address of pair.
-     * @hide
      */
+    @Hide
     @SuppressLint("UnrecognisedJavadocTag")
     public static final String EXTRA_TWS_PLUS_DEVICE1 =
             "android.bluetooth.device.extra.EXTRA_TWS_PLUS_DEVICE1";
@@ -625,8 +625,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
     /**
      * Used as a String extra field in {@link #ACTION_TWS+_DEVICE_PAIR}
      * intents. It contains the second TWS+ earbud address of pair.
-     * @hide
      */
+    @Hide
     @SuppressLint("UnrecognisedJavadocTag")
     public static final String EXTRA_TWS_PLUS_DEVICE2 =
             "android.bluetooth.device.extra.EXTRA_TWS_PLUS_DEVICE2";
@@ -2247,7 +2247,7 @@ public final class BluetoothDevice implements Parcelable, Attributable {
                 s -> s.isBondingInitiatedLocally(this, mAttributionSource), false);
     }
 
-    /** @hide */
+    @Hide
     @UnsupportedAppUsage
     @RequiresLegacyBluetoothPermission
     @RequiresBluetoothConnectPermission
@@ -2776,8 +2776,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
      * Returns whether if the device is TWS+ device.
      *
      * @return True if the devcie is TWS+ device.
-     * @hide
      */
+    @Hide
     @RequiresLegacyBluetoothPermission
     @RequiresBluetoothConnectPermission
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
@@ -2797,8 +2797,8 @@ public final class BluetoothDevice implements Parcelable, Attributable {
      *
      * @return the TWS+ peer address of the remote device if available, otherwise
      * null.
-     * @hide
      */
+    @Hide
     @RequiresLegacyBluetoothPermission
     @RequiresBluetoothConnectPermission
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
@@ -3964,15 +3964,15 @@ public final class BluetoothDevice implements Parcelable, Attributable {
     /**
      * Used as a String extra field in {@link #ACTION_BOND_STATE_CHANGED} intents.
      * It contains the Group ID of IOT device.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_GROUP_ID = "android.bluetooth.qti.extra.GROUP_ID";
 
     /**
      * Used as a String extra field in {@link #ACTION_BOND_STATE_CHANGED} intents.
      * It contains the IGNORE DEVICE flag of IOT device.
-     * @hide
      */
+    @Hide
     public static final String EXTRA_IS_PRIVATE_ADDRESS =
             "android.bluetooth.qti.extra.IS_PRIVATE_ADDRESS";
 

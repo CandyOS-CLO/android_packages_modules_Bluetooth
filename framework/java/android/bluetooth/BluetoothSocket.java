@@ -1331,8 +1331,8 @@ public final class BluetoothSocket implements Closeable {
      * @param optionLen  socket option length
      * @return -1 on immediate error,
      *               0 otherwise
-     * @hide
-     */
+  */
+ @Hide
     @UnsupportedAppUsage
     @RequiresBluetoothConnectPermission
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
@@ -1361,8 +1361,8 @@ public final class BluetoothSocket implements Closeable {
      * @param optionVal  socket option value
      * @return -1 on immediate error,
      *               length of returned socket option otherwise
-     * @hide
      */
+    @Hide
     @UnsupportedAppUsage
     @RequiresBluetoothConnectPermission
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)

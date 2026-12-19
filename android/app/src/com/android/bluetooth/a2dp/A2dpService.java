@@ -28,6 +28,7 @@ import static android.bluetooth.BluetoothProfile.STATE_DISCONNECTING;
 import static java.util.Objects.requireNonNull;
 import static java.util.Objects.requireNonNullElseGet;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.app.ActivityManager;
 import android.bluetooth.BluetoothA2dp;
@@ -1180,8 +1181,8 @@ public class A2dpService extends ConnectableProfile {
     /**
      * Gets the context of Update Metadata
      * @param context_type context type from Update Metadata
-     * @hide
      */
+    @Hide
     public void setMetadataContext(int context_type) {
         BluetoothDevice device = getActiveDevice();
         Log.w(TAG, "setMetadataContext Type: " + context_type + " for device = " + device);

@@ -59,8 +59,8 @@ public final class ScanFilter implements Parcelable {
 
     /**
     * Provide TDS data scan results for WiFi Alliance Org id
-    * @hide
-    */
+     */
+    @Hide
     public static final int WIFI_ALLIANCE_ORG_ID = 2;
 
     @Nullable private final String mDeviceName;
@@ -428,9 +428,9 @@ public final class ScanFilter implements Parcelable {
     }
 
     /**
-     * @hide
      * Returns true, if Group AD Type based filtering is enabled. Otherwise, false.
      */
+    @Hide
     @RequiresNoPermission
     public boolean getGroupFilteringValue() {
         return mGroupBasedFiltering;
@@ -1139,9 +1139,9 @@ public final class ScanFilter implements Parcelable {
         }
 
         /**
-         * @hide
          * Enable filter on Group AD Type.
          */
+        @Hide
         @RequiresNoPermission
         public @NonNull Builder setGroupBasedFiltering(
                 boolean enable) {

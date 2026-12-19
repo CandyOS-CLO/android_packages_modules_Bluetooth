@@ -685,8 +685,8 @@ public final class BluetoothQualityReport implements Parcelable {
          * Sets vendor capability version.
          *
          * @param versionSupported vendor capability version
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setVersionSupported(int versionSupported) {

@@ -113,8 +113,8 @@ public final class ScanSettings implements Parcelable {
 
     /**
      * Provide results to sensor router instead of the apps processor
-     * @hide
      */
+    @Hide
     public static final int CALLBACK_TYPE_SENSOR_ROUTING = 9;
 
     /** Minimum report delay for {@link ScanSettings#CALLBACK_TYPE_ALL_MATCHES_AUTO_BATCH}. */

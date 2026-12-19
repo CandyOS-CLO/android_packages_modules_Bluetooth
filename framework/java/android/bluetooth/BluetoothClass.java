@@ -120,9 +120,7 @@ public final class BluetoothClass implements Parcelable {
         /** Represent devices LE audio service */
         public static final int LE_AUDIO = 0x004000;
 
-        /**
-          * @hide
-          */
+        @Hide
         public static final int GROUP = 0x008000;
 
         public static final int POSITIONING = 0x010000;

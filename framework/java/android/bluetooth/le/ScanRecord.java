@@ -335,9 +335,7 @@ public final class ScanRecord {
      * details.
      */
     public static final int DATA_TYPE_MANUFACTURER_SPECIFIC_DATA = 0xFF;
-    /**
-     * @hide
-     */
+    @Hide
     public static int DATA_TYPE_GROUP_AD_TYPE = 0x00;
 
     // Flags of the advertising data.
@@ -483,9 +481,9 @@ public final class ScanRecord {
     }
 
     /**
-     * @hide
      * Returns Group Identifier data
      */
+    @Hide
     @RequiresNoPermission // Framework record can't enforce permission
     public byte[] getGroupIdentifierData() {
         return mGroupIdentifierData;

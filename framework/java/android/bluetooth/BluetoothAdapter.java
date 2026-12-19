@@ -1977,7 +1977,7 @@ public final class BluetoothAdapter {
                 },
                 false);
     }
-    /** @hide */
+    @Hide
     @RequiresBluetoothConnectPermission
     @RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
     public boolean isBroadcastActive() {
@@ -2321,9 +2321,7 @@ public final class BluetoothAdapter {
         return callServiceIfEnabled(s -> s.getLeMaximumAdvertisingDataLength(), 0);
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @RequiresNoPermission
     public void btCmdGetFunctionCallmap(boolean isdump) {
         Log.d(TAG, "btCmdGetFunctionCallmap: " + isdump);
@@ -3673,9 +3671,7 @@ public final class BluetoothAdapter {
                                 mAttributionSource));
     }
 
-    /**
-     * @hide
-     */
+    @Hide
     @RequiresNoPermission
     public void unregisterAdapter() {
         try {

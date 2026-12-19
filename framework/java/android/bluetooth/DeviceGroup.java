@@ -29,6 +29,7 @@
 
 package android.bluetooth;
 
+import android.annotation.Hide;
 import android.annotation.RequiresNoPermission;
 import android.os.Parcel;
 import android.os.Parcelable;
@@ -43,10 +44,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Provides Device Group details.
- *
- * @hide
- *
  */
+@Hide
 
 public final class DeviceGroup implements Parcelable {
     /** Identifier of the Device Group */
@@ -63,8 +62,8 @@ public final class DeviceGroup implements Parcelable {
 
     /**
      * Constructor.
-     * @hide
      */
+    @Hide
     public DeviceGroup(int groupId, int size, List<BluetoothDevice> groupDevices,
             ParcelUuid includingSrvcUUID, boolean exclusiveAccessSupport) {
         mGroupId = groupId;

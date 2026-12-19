@@ -20,6 +20,7 @@
 
 package android.bluetooth.le;
 
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresNoPermission;
@@ -117,9 +118,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Service Uuids need to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getServiceUuidsEnc() {
         return mServiceUuidsEnc;
@@ -136,9 +136,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Service Solicitation Uuids need to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getServiceSolicitationUuidsEnc() {
         return mServiceSolicitationUuidsEnc;
@@ -155,9 +154,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Transport Discovery data need to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getTransportDiscoveryDataEnc() {
         return mTransportDiscoveryDataEnc;
@@ -174,9 +172,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Manufacturer specific data need to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getManufacturerSpecificDataEnc() {
         return mManufacturerSpecificDataEnc;
@@ -190,9 +187,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Service data need to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getServiceDataEnc() {
         return mServiceDataEnc;
@@ -206,9 +202,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Tx Power level needs to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getTxPowerLevelEnc() {
         return mTxPowerLevelEnc;
@@ -223,9 +218,8 @@ public final class AdvertiseData implements Parcelable {
     /**
      * Whether the public broadcast device name will be included in the advertisement packet.
      * Returns whether Device name needs to be encrypted.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getDeviceNameEnc() {
         return mDeviceNameEnc;
@@ -233,9 +227,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Whether the public broadcast device name will be included in the advertisement packet.
-     *
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getIncludePublicBroadcastDeviceName() {
         return mIncludePublicBroadcastDeviceName;
@@ -243,8 +236,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns public broadcast name
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public String getPublicBroadcastDeviceName() {
         return mPublicBroadcastDeviceName;
@@ -252,8 +245,8 @@ public final class AdvertiseData implements Parcelable {
 
     /**
      * Returns whether Public Broadcast Device Name needs to be encrypted.
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public boolean getPublicBroadcastDeviceNameEnc() {
         return mPublicBroadcastDeviceNameEnc;
@@ -495,8 +488,8 @@ public final class AdvertiseData implements Parcelable {
          * set the encryption flag for encrypting Service UUID.
          *
          * @param enableEncryption enables encryption for service uuid
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public Builder setServiceUuidEncrypted(boolean enableEncryption) {
             mServiceUuidsEnc = enableEncryption;
@@ -523,8 +516,8 @@ public final class AdvertiseData implements Parcelable {
          * set the encryption flag for encrypting solicitation UUID.
          *
          * @param enableEncryption enables encryption for solicitation uuid
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setSolicitationUuidEncrypted(boolean enableEncryption) {
@@ -553,8 +546,8 @@ public final class AdvertiseData implements Parcelable {
          * set the encryption flag for encrypting service data.
          *
          * @param enableEncryption enables encryption for service data
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public Builder setServiceDataEncrypted(boolean enableEncryption) {
             mServiceDataEnc = enableEncryption;
@@ -582,8 +575,8 @@ public final class AdvertiseData implements Parcelable {
          * Set the encryption flag for encrypting Transport Discovery Data.
          *
          * @param enableEncryption enables encryption for Transport Discovery data
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setTransportDiscoveryDataEncrypted(boolean enableEncryption) {
@@ -619,8 +612,8 @@ public final class AdvertiseData implements Parcelable {
          * Set the encryption flag for encrypting manufacturer specific data.
          *
          * @param enableEncryption enables encryption for manufacturer data
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public Builder setManufacturerDataEncrypted(boolean enableEncryption) {
             mManufacturerSpecificDataEnc = enableEncryption;
@@ -641,8 +634,8 @@ public final class AdvertiseData implements Parcelable {
          * Set the encryption flag for encrypting Include Tx Power Level.
          *
          * @param enableEncryption enables encryption for Include Tx Power Level
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public Builder setIncludeTxPowerLevelEncrypted(boolean enableEncryption) {
             mTxPowerLevelEnc = enableEncryption;
@@ -661,8 +654,8 @@ public final class AdvertiseData implements Parcelable {
          * Set the encryption flag for encrypting Device Name.
          *
          * @param enableEncryption enables encryption for Device Name
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public Builder setIncludeDeviceNameEncrypted(boolean enableEncryption) {
             mDeviceNameEnc = enableEncryption;
@@ -671,9 +664,8 @@ public final class AdvertiseData implements Parcelable {
 
         /**
          * Set whether the public broadcast device name should be included in advertise packet.
-         *
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setIncludePublicBroadcastDeviceName(boolean includeDeviceName) {
@@ -682,8 +674,8 @@ public final class AdvertiseData implements Parcelable {
 
         /**
          * Set whether the public broadcast device name should be included in advertise packet.
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setIncludePublicBroadcastDeviceName(boolean includeDeviceName, String pubBroadcastName) {
@@ -696,8 +688,8 @@ public final class AdvertiseData implements Parcelable {
          * Set the encryption flag for public broadcast device name.
          *
          * @param enableEncryption enables encryption for public broadcast device name
-         * @hide
          */
+        @Hide
         @NonNull
         @RequiresNoPermission
         public Builder setIncludePublicBroadcastDeviceNameEncrypted(boolean enableEncryption) {

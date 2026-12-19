@@ -111,13 +111,13 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
     public static final int SOURCE_CODEC_TYPE_INVALID = 1000 * 1000;
     /**
      * AptX Adaptive R4 Codec.
-     * @hide
      */
+    @Hide
     public static final int SOURCE_CODEC_TYPE_APTX_ADAPTIVE_R4 = 4;
     /**
      * Default Codec.
-     * @hide
      */
+    @Hide
     public static final int SOURCE_CODEC_TYPE_DEFAULT = 5;
 
     @Hide
@@ -555,8 +555,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
      * Returns the codec specific value1.
      * As the value and usage differ for each codec, please refer to the concerned
      * codec specification to obtain the codec specific information.
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public long getCodecSpecific1() {
         return mCodecSpecific1;
@@ -566,8 +566,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
      * Returns the codec specific value2.
      * As the value and usage differ for each codec, please refer to the concerned
      * codec specification to obtain the codec specific information.
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public long getCodecSpecific2() {
         return mCodecSpecific2;
@@ -577,8 +577,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
      * Returns the codec specific value3.
      * As the value and usage differ for each codec, please refer to the concerned
      * codec specification to obtain the codec specific information.
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public long getCodecSpecific3() {
         return mCodecSpecific3;
@@ -588,8 +588,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
      * Returns the codec specific value4.
      * As the value and usage differ for each codec, please refer to the concerned
      * codec specification to obtain the codec specific information.
-     * @hide
      */
+    @Hide
     @RequiresNoPermission
     public long getCodecSpecific4() {
         return mCodecSpecific4;
@@ -872,8 +872,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
          *
          * @param codecSpecific1 of this codec
          * @return the same Builder instance
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public @NonNull Builder setCodecSpecific1(long codecSpecific1) {
             mCodecSpecific1 = codecSpecific1;
@@ -885,8 +885,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
          *
          * @param codecSpecific2 of this codec
          * @return the same Builder instance
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public @NonNull Builder setCodecSpecific2(long codecSpecific2) {
             mCodecSpecific2 = codecSpecific2;
@@ -898,8 +898,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
          *
          * @param codecSpecific3 of this codec
          * @return the same Builder instance
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public @NonNull Builder setCodecSpecific3(long codecSpecific3) {
             mCodecSpecific3 = codecSpecific3;
@@ -911,8 +911,8 @@ public final class BluetoothLeAudioCodecConfig implements Parcelable {
          *
          * @param codecSpecific4 of this codec
          * @return the same Builder instance
-         * @hide
          */
+        @Hide
         @RequiresNoPermission
         public @NonNull Builder setCodecSpecific4(long codecSpecific4) {
             mCodecSpecific4 = codecSpecific4;

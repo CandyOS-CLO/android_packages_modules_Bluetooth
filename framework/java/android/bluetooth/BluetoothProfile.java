@@ -211,49 +211,49 @@ public interface BluetoothProfile {
     @Hide int CCP_CLIENT = 38;
      /**
      * CS_PROFILE
-     * @hide
-     */
+      */
+     @Hide
     int CS_PROFILE = 100;
     /**
      * DUN
-     * @hide
      */
+    @Hide
     public int DUN = 101;
 
     /**
      * Group Operation Profile (Client Role)
-     * @hide
      */
+    @Hide
     public int GROUP_CLIENT = 102;
 
     /**
      * Broadcast
-     * @hide
      */
+    @Hide
     public int BROADCAST = 103;
 
     /**
      * VCP
-     * @hide
      */
+    @Hide
     public static final int VCP = 104;
 
     /**
      * BC_PROFILE
-     * @hide
      */
+    @Hide
     public static final int BC_PROFILE = 105;
 
     /**
      * PC_PROFILE
-     * @hide
      */
+    @Hide
     public static final int PC_PROFILE = 106;
 
    /**
      * CC_SERVER
-     * @hide
-     */
+    */
+   @Hide
     public static final int CC_SERVER = 107;
 
     /**

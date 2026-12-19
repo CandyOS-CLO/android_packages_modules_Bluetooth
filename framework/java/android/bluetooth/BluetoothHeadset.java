@@ -259,9 +259,8 @@ public final class BluetoothHeadset implements BluetoothProfile {
 
     /**
      * Headset state when SCO audio is disconnecting.
-     *
-     * @hide
      */
+    @Hide
     public static final int STATE_AUDIO_DISCONNECTING = 13;
 
     /** A vendor-specific AT command that asks for the information about device manufacturer. */
@@ -321,32 +320,30 @@ public final class BluetoothHeadset implements BluetoothProfile {
      *
      * <p>This intent will have 2 extras:
      * <ul>
-     * <li> {@link #EXTRA_HF_TWSP_BATTERY_STATE} - Current Battey state of TWS+ 
+     * <li> {@link #EXTRA_HF_TWSP_BATTERY_STATE} - Current Battey state of TWS+
      *      device. 0 for Discharging, 1 for Charging
      * <\li>
      * <li> {@link #EXTRA_HF_TWSP_BATTERY_LEVEL} - Current Battey charging level
      *      in percentage of TWS+ device.
      * <\li>
-     *
-     * @hide
      */
+    @Hide
     public static final String ACTION_HF_TWSP_BATTERY_STATE_CHANGED =
             "android.bluetooth.headset.action.HF_TWSP_BATTERY_STATE_CHANGED";
 
     /**
      * A int extra field in {@link #EXTRA_HF_TWSP_BATTERY_STATE}
      * intents that contains the battery state of TWS+ device
-     *
-     * @hide
      */
+    @Hide
     public static final String EXTRA_HF_TWSP_BATTERY_STATE =
             "android.bluetooth.headset.extra.HF_TWSP_BATTERY_STATE";
 
     /**
      * A int extra field in {@link #EXTRA_HF_TWSP_BATTERY_LEVEL}
      * intents that contains the value of battery level in percentage for TWS+ device
-     * @hide
      */
+    @Hide
     public static final String EXTRA_HF_TWSP_BATTERY_LEVEL =
             "android.bluetooth.headset.extra.HF_TWSP_BATTERY_LEVEL";
 
@@ -1398,9 +1395,8 @@ public final class BluetoothHeadset implements BluetoothProfile {
      * This is a backdoor for phone app to call BluetoothHeadset since
      * there is currently not a good way to get precise call state change outside
      * of phone app.
-     *
-     * @hide
      */
+    @Hide
     @RequiresBluetoothConnectPermission
     @RequiresPermission(allOf = {
             android.Manifest.permission.BLUETOOTH_CONNECT,
@@ -1424,9 +1420,8 @@ public final class BluetoothHeadset implements BluetoothProfile {
 
     /**
      * Send Headset of CLCC response
-     *
-     * @hide
      */
+    @Hide
     @RequiresBluetoothConnectPermission
     @RequiresPermission(allOf = {
             android.Manifest.permission.BLUETOOTH_CONNECT,
