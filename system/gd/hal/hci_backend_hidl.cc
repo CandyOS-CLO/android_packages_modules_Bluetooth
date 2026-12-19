@@ -18,13 +18,15 @@
 #include <android/hardware/bluetooth/1.1/IBluetoothHci.h>
 #include <android/hardware/bluetooth/1.1/IBluetoothHciCallbacks.h>
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <com_android_bluetooth_flags.h>
+
+#include <utility>
 
 #include "common/stop_watch.h"
 #include "common/watchdog.h"
 #include "hal/hci_backend.h"
 #include "os/alarm.h"
-#include "os/system_properties.h"
 
 #define SIGKILL 9
 
@@ -38,11 +40,14 @@ using IBluetoothHci_1_0 = ::android::hardware::bluetooth::V1_0::IBluetoothHci;
 using IBluetoothHci_1_1 = ::android::hardware::bluetooth::V1_1::IBluetoothHci;
 using IBluetoothHciCallbacks_1_1 = ::android::hardware::bluetooth::V1_1::IBluetoothHciCallbacks;
 
+using namespace std::chrono_literals;
+
 namespace bluetooth::hal {
 
 class HidlHciCallbacks : public IBluetoothHciCallbacks_1_1 {
 public:
-  HidlHciCallbacks(std::shared_ptr<HciBackendCallbacks> callbacks) : callbacks_(callbacks) {}
+  HidlHciCallbacks(std::shared_ptr<HciBackendCallbacks> callbacks)
+      : callbacks_(std::move(callbacks)) {}
 
   using HidlStatus = ::android::hardware::bluetooth::V1_0::Status;
   Return<void> initializationComplete(HidlStatus status) override {
@@ -99,12 +104,13 @@ class HidlHci : public HciBackend {
   std::atomic<bool> active_{true};
   class DeathRecipient : public ::android::hardware::hidl_death_recipient {
   public:
-    virtual void serviceDied(uint64_t /*cookie*/,
-                             const android::wp<::android::hidl::base::V1_0::IBase>& /*who*/) {
+    void serviceDied(uint64_t /*cookie*/,
+                     const android::wp<::android::hidl::base::V1_0::IBase>& /*who*/) override {
       log::error("The Bluetooth HAL service died. Dumping logs and crashing in 1 second.");
       common::StopWatch::DumpStopWatchLog();
+      common::Watchdog::Dump();
       // At shutdown, sometimes the HAL service gets killed before Bluetooth.
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      std::this_thread::sleep_for(1s);
       log::warn("The Bluetooth HAL died.");
       kill(getpid(), SIGKILL);
     }
@@ -128,15 +134,13 @@ public:
                         log::error("board_name: {}", board_name.value());
                         log::error(
                                 "Unable to get a Bluetooth service after {}ms, start "
-                                "the HAL before starting "
-                                "Bluetooth",
+                                "the HAL before starting Bluetooth",
                                 timeout_ms);
                         return;
                       }
                       log::error(
                               "Unable to get a Bluetooth service after {}ms, start "
-                              "the HAL before starting "
-                              "Bluetooth",
+                              "the HAL before starting Bluetooth",
                               timeout_ms);
                     },
                     timeout_ms),
@@ -165,10 +169,10 @@ public:
     }
   }
 
-  ~HidlHci() {
+  ~HidlHci() override {
     active_ = false;
     if (hci_ == nullptr) {
-      log::warn( "assert failed: hci_ != nullptr");
+      log::warn("assert failed: hci_ != nullptr");
       kill(getpid(), SIGKILL);
     }
     auto death_unlink = hci_->unlinkToDeath(death_recipient_);

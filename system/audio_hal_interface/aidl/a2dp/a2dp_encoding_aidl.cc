@@ -20,34 +20,23 @@
 #include "btif/include/btif_av_co.h"
 
 #include <bluetooth/log.h>
-#include <com_android_bluetooth_flags.h>
+#include <bluetooth/sysprop.h>
 
 #include <vector>
 
 #include "a2dp_aidl_transport.h"
 #include "a2dp_encoding_aidl_utils.h"
-#include "a2dp_provider_info.h"
 #include "audio_aidl_interfaces.h"
 #include "client_interface_aidl.h"
 #include "codec_status_aidl.h"
-#include "hardware/audio.h"
-#include "stack/include/a2dp_aac.h"
-#include "stack/include/a2dp_sbc.h"
 #include "stack/include/a2dp_vendor_aptx_adaptive_constants.h"
-#include "stack/include/a2dp_vendor_ldac_constants.h"
-#include "stack/include/a2dp_vendor.h"
-#include "stack/include/btm_client_interface.h"
-#include "stack/include/btm_vendor_types.h"
-#define AAC_SAMPLE_SIZE  1024
-#define AAC_LATM_HEADER  12
 
 namespace bluetooth {
 namespace audio {
 namespace aidl {
 namespace a2dp {
-
 using ::bluetooth::audio::a2dp::ahal_codec_configuration;
-
+using ::bluetooth::audio::a2dp::SetupCodecStatus;
 using ::bluetooth::audio::a2dp::Status;
 using ::bluetooth::audio::a2dp::StreamCallbacks;
 using ::bluetooth::audio::aidl::a2dp::LatencyMode;
@@ -65,18 +54,15 @@ using ::aidl::android::hardware::bluetooth::audio::SessionType;
 using ::bluetooth::audio::aidl::a2dp::BluetoothAudioClientInterface;
 using ::bluetooth::audio::aidl::a2dp::codec::getHalCodecConfiguration;
 using ::bluetooth::audio::aidl::a2dp::codec::getHalPcmConfiguration;
+using ::bluetooth::audio::aidl::a2dp::codec::UpdateOffloadingCapabilities;
 
 // Common interface to call-out into Bluetooth Audio HAL
 BluetoothAudioClientInterface* software_hal_interface = nullptr;
 BluetoothAudioClientInterface* offloading_hal_interface = nullptr;
 BluetoothAudioClientInterface* decoder_offloading_hal_interface = nullptr;
 BluetoothAudioClientInterface* active_hal_interface = nullptr;
-static StreamCallbacks null_stream_callbacks_;
-static StreamCallbacks const* stream_callbacks_ = &null_stream_callbacks_;
-// ProviderInfo for A2DP hardware offload encoding and decoding data paths,
-// if supported by the HAL and enabled. nullptr if not supported
-// or disabled.
-std::unique_ptr<::bluetooth::audio::aidl::a2dp::ProviderInfo> provider_info;
+StreamCallbacks null_stream_callbacks_;
+StreamCallbacks const* stream_callbacks_ = &null_stream_callbacks_;
 
 // Save the value if the remote reports its delay before this interface is
 // initialized
@@ -84,22 +70,29 @@ uint16_t remote_delay = 0;
 
 bool is_low_latency_mode_allowed = false;
 
-}  // namespace
+bool capabilities_updated = false;
 
-bool update_codec_offloading_capabilities(
-        const std::vector<btav_a2dp_codec_config_t>& framework_preference,
-        bool supports_a2dp_hw_offload_v2) {
-  /* Load the provider information if supported by the HAL. */
-  provider_info = ::bluetooth::audio::aidl::a2dp::ProviderInfo::GetProviderInfo(
-          supports_a2dp_hw_offload_v2);
-  return ::bluetooth::audio::aidl::a2dp::codec::UpdateOffloadingCapabilities(framework_preference);
+bool offload_v2_support = false;
+std::optional<btav_a2dp_hal_provider_info_t> cached_provider_info = std::nullopt;
+
+bool is_codec_offloaded(::bluetooth::a2dp::CodecId codec_id) {
+  if (!offload_v2_support || !cached_provider_info.has_value()) {
+    return false;
+  }
+  for (const auto& offloaded_codec : cached_provider_info->source_codecs) {
+    if (offloaded_codec.codec_id == codec_id) {
+      return true;
+    }
+  }
+  return false;
 }
 
-// Checking if new bluetooth_audio is enabled
+}  // namespace
+
 bool is_hal_enabled() { return active_hal_interface != nullptr; }
 
 // Check if new bluetooth_audio is running with offloading encoders
-bool is_hal_offloading() {
+static bool is_hal_offloading() {
   if (!is_hal_enabled()) {
     return false;
   }
@@ -108,17 +101,33 @@ bool is_hal_offloading() {
 }
 
 bool is_hal_2_0_offloading_session_unknown() {
-    if (!is_hal_enabled()) {
-     return false;
-   }
+  if (!is_hal_enabled()) {
+    return false;
+  }
 
-  return active_hal_interface->GetTransportInstance()->GetSessionType() ==
-         SessionType::UNKNOWN;
+  return active_hal_interface->GetTransportInstance()->GetSessionType() == SessionType::UNKNOWN;
 }
+
 // Initialize BluetoothAudio HAL: openProvider
 bool init(bluetooth::common::MessageLoopThread* /*message_loop*/,
-          StreamCallbacks const* stream_callbacks, bool offload_enabled) {
+          StreamCallbacks const* stream_callbacks, bool offload_enabled, bool offload_v2_supported,
+          const std::vector<btav_a2dp_codec_config_t>& offloading_preference) {
   log::info("");
+
+  offload_v2_support = offload_v2_supported;
+
+  // Assure provider info is cached if offloading is enabled and HAL v2 is supported
+  if (offload_enabled && offload_v2_support) {
+    get_provider_info();
+  }
+
+  if (offload_enabled && !capabilities_updated) {
+    // Update legacy offloading capabilities only if ProviderInfo is not present.
+    if (!cached_provider_info.has_value()) {
+      UpdateOffloadingCapabilities(offloading_preference);
+    }
+    capabilities_updated = true;
+  }
 
   if (software_hal_interface != nullptr) {
     return true;
@@ -196,6 +205,9 @@ void cleanup() {
   }
   end_session();
 
+  capabilities_updated = false;
+  cached_provider_info = std::nullopt;
+
   auto transport = active_hal_interface->GetTransportInstance();
   transport->ResetPendingCmd();
   transport->ResetPresentationPosition();
@@ -208,8 +220,7 @@ void cleanup() {
     offloading_hal_interface = nullptr;
   }
 
-  if (com_android_bluetooth_flags_a2dp_sink_offload() &&
-      decoder_offloading_hal_interface != nullptr) {
+  if (decoder_offloading_hal_interface != nullptr) {
     delete decoder_offloading_hal_interface;
     decoder_offloading_hal_interface = nullptr;
   }
@@ -218,13 +229,13 @@ void cleanup() {
 }
 
 // Set up the codec into BluetoothAudio HAL
-bool setup_codec(const ahal_codec_configuration& config) {
+SetupCodecStatus setup_codec(const ahal_codec_configuration& config) {
   if (!is_hal_enabled()) {
     log::error("BluetoothAudio HAL is not enabled");
-    return false;
+    return SetupCodecStatus::FAILURE;
   }
 
-  if (provider::supports_codec(config.codec_config.codec_type)) {
+  if (is_codec_offloaded(config.codec_id)) {
     // The codec is supported in the provider info (AIDL v4).
     // In this case, the codec is offloaded, and the configuration passed
     // as A2dpStreamConfiguration to the UpdateAudioConfig() interface
@@ -232,8 +243,10 @@ bool setup_codec(const ahal_codec_configuration& config) {
     A2dpStreamConfiguration a2dp_stream_configuration;
 
     a2dp_stream_configuration.peerMtu = config.peer_mtu;
-    a2dp_stream_configuration.codecId =
-            provider_info->GetCodec(config.codec_config.codec_type).value()->id;
+    auto id = convertCodecId(config.codec_id);
+    log::assert_that(id.has_value(), "convertCodecId failed");
+
+    a2dp_stream_configuration.codecId = id.value();
 
     size_t parameters_start = 0;
     size_t parameters_end = 0;
@@ -261,7 +274,9 @@ bool setup_codec(const ahal_codec_configuration& config) {
       active_hal_interface = offloading_hal_interface;
     }
 
-    return active_hal_interface->UpdateAudioConfig(AudioConfiguration(a2dp_stream_configuration));
+    return active_hal_interface->UpdateAudioConfig(AudioConfiguration(a2dp_stream_configuration))
+                   ? SetupCodecStatus::OFFLOAD_ENCODING_V2
+                   : SetupCodecStatus::FAILURE;
   }
 
   // Fallback to legacy offloading path.
@@ -279,7 +294,9 @@ bool setup_codec(const ahal_codec_configuration& config) {
     }
 
     audio_config.set<AudioConfiguration::a2dpConfig>(codec_config);
-    return active_hal_interface->UpdateAudioConfig(audio_config);
+    return active_hal_interface->UpdateAudioConfig(audio_config)
+                   ? SetupCodecStatus::OFFLOAD_ENCODING_V1
+                   : SetupCodecStatus::FAILURE;
   }
 
   // Compute the PCM configuration for the software encoding session and
@@ -291,14 +308,14 @@ bool setup_codec(const ahal_codec_configuration& config) {
       active_hal_interface = software_hal_interface;
     }
     audio_config.set<AudioConfiguration::pcmConfig>(pcm_config);
-    return active_hal_interface->UpdateAudioConfig(audio_config);
+    return active_hal_interface->UpdateAudioConfig(audio_config)
+                   ? SetupCodecStatus::SOFTWARE_ENCODING
+                   : SetupCodecStatus::FAILURE;
   }
 
-  log::error(
-          "The codec configuration cannot be set for either"
-          " software or hardware sessions:\n{}",
-          config.ToString());
-  return false;
+  log::error("The codec configuration cannot be set for either software or hardware sessions:\n{}",
+             config.ToString());
+  return SetupCodecStatus::FAILURE;
 }
 
 void start_session() {
@@ -330,39 +347,23 @@ void ack_stream_started(Status ack) {
     return;
   }
 
-  if (com_android_bluetooth_flags_a2dp_clear_pending_status_before_binder_call()) {
-    if (ack == Status::PENDING) {
-      log::warn("ignoring PENDING status");
-      return;
-    }
+  if (ack == Status::PENDING) {
+    log::warn("ignoring PENDING status");
+    return;
+  }
 
-    log::info("result={}", ack);
+  log::info("result={}", ack);
 
-    auto transport = active_hal_interface->GetTransportInstance();
-    auto pending_cmd = transport->GetPendingCmd();
-    if (pending_cmd == A2DP_CTRL_CMD_START) {
-      // Clear the pending cmd state before reporting the status to the IBluetoothAudioProvider.
-      // The BT audio HAL can invoke another command immediately after on the same thread and the
-      // state would be incorrect.
-      transport->ResetPendingCmd();
-      active_hal_interface->StreamStarted(ack);
-    } else {
-      log::warn("pending={} ignore result={}", pending_cmd, ack);
-    }
-
+  auto transport = active_hal_interface->GetTransportInstance();
+  auto pending_cmd = transport->GetPendingCmd();
+  if (pending_cmd == A2DP_CTRL_CMD_START) {
+    // Clear the pending cmd state before reporting the status to the IBluetoothAudioProvider.
+    // The BT audio HAL can invoke another command immediately after on the same thread and the
+    // state would be incorrect.
+    transport->ResetPendingCmd();
+    active_hal_interface->StreamStarted(ack);
   } else {
-    log::info("result={}", ack);
-    auto transport = active_hal_interface->GetTransportInstance();
-    auto pending_cmd = transport->GetPendingCmd();
-    if (pending_cmd == A2DP_CTRL_CMD_START) {
-      active_hal_interface->StreamStarted(ack);
-    } else {
-      log::warn("pending={} ignore result={}", pending_cmd, ack);
-      return;
-    }
-    if (ack != Status::PENDING) {
-      transport->ResetPendingCmd();
-    }
+    log::warn("pending={} ignore result={}", pending_cmd, ack);
   }
 }
 
@@ -378,40 +379,22 @@ void ack_stream_suspended(Status ack) {
     return;
   }
 
-  if (com_android_bluetooth_flags_a2dp_clear_pending_status_before_binder_call()) {
-    log::info("result={}", ack);
+  log::info("result={}", ack);
 
-    // The pending cmd state is set from one of the binder threads.
-    auto transport = active_hal_interface->GetTransportInstance();
-    auto pending_cmd = transport->GetPendingCmd();
-    if (pending_cmd == A2DP_CTRL_CMD_SUSPEND) {
-      // Clear the pending cmd state before reporting the status to the IBluetoothAudioProvider.
-      // The BT audio HAL can invoke another command immediately after on the same thread and the
-      // state would be incorrect.
-      transport->ResetPendingCmd();
-      active_hal_interface->StreamSuspended(ack);
-    } else if (pending_cmd == A2DP_CTRL_CMD_STOP) {
-      transport->ResetPendingCmd();
-      log::info("A2DP_CTRL_CMD_STOP result={}", ack);
-    } else {
-      log::warn("pending={} ignore result={}", pending_cmd, ack);
-    }
-
+  // The pending cmd state is set from one of the binder threads.
+  auto transport = active_hal_interface->GetTransportInstance();
+  auto pending_cmd = transport->GetPendingCmd();
+  if (pending_cmd == A2DP_CTRL_CMD_SUSPEND) {
+    // Clear the pending cmd state before reporting the status to the IBluetoothAudioProvider.
+    // The BT audio HAL can invoke another command immediately after on the same thread and the
+    // state would be incorrect.
+    transport->ResetPendingCmd();
+    active_hal_interface->StreamSuspended(ack);
+  } else if (pending_cmd == A2DP_CTRL_CMD_STOP) {
+    transport->ResetPendingCmd();
+    log::info("A2DP_CTRL_CMD_STOP result={}", ack);
   } else {
-    log::info("result={}", ack);
-    auto transport = active_hal_interface->GetTransportInstance();
-    auto pending_cmd = transport->GetPendingCmd();
-    if (pending_cmd == A2DP_CTRL_CMD_SUSPEND) {
-      active_hal_interface->StreamSuspended(ack);
-    } else if (pending_cmd == A2DP_CTRL_CMD_STOP) {
-      log::info("A2DP_CTRL_CMD_STOP result={}", ack);
-    } else {
-      log::warn("pending={} ignore result={}", pending_cmd, ack);
-      return;
-    }
-    if (ack != Status::PENDING) {
-      transport->ResetPendingCmd();
-    }
+    log::warn("pending={} ignore result={}", pending_cmd, ack);
   }
 }
 
@@ -456,66 +439,16 @@ void set_remote_delay(uint16_t delay_report) {
 
 // Set low latency buffer mode allowed or disallowed
 void set_low_latency_mode_allowed(bool allowed) {
-  LOG(INFO) << __func__;
   is_low_latency_mode_allowed = allowed;
   if (!is_hal_enabled()) {
     log::error("BluetoothAudio HAL is not enabled");
     return;
   }
   std::vector<LatencyMode> latency_modes = {LatencyMode::FREE};
-  for (auto latency_mode : latency_modes) {
-    LOG(INFO) << __func__ << ": LatencyMode: "
-              << ::aidl::android::hardware::bluetooth::audio::toString(latency_mode);
-  }
   if (is_low_latency_mode_allowed) {
     latency_modes.push_back(LatencyMode::LOW_LATENCY);
   }
   active_hal_interface->SetAllowedLatencyModes(latency_modes);
-}
-
-/***
- * Lookup the codec info in the list of supported offloaded sink codecs.
- ***/
-std::optional<btav_a2dp_codec_index_t> provider::sink_codec_index(const uint8_t* p_codec_info) {
-  return provider_info ? provider_info->SinkCodecIndex(p_codec_info) : std::nullopt;
-}
-
-/***
- * Lookup the codec info in the list of supported offloaded source codecs.
- ***/
-std::optional<btav_a2dp_codec_index_t> provider::source_codec_index(const uint8_t* p_codec_info) {
-  return provider_info ? provider_info->SourceCodecIndex(p_codec_info) : std::nullopt;
-}
-
-/***
- * Return the name of the codec which is assigned to the input index.
- * The codec index must be in the ranges
- * BTAV_A2DP_CODEC_INDEX_SINK_EXT_MIN..BTAV_A2DP_CODEC_INDEX_SINK_EXT_MAX or
- * BTAV_A2DP_CODEC_INDEX_SOURCE_EXT_MIN..BTAV_A2DP_CODEC_INDEX_SOURCE_EXT_MAX.
- * Returns nullopt if the codec_index is not assigned or codec extensibility
- * is not supported or enabled.
- ***/
-std::optional<const char*> provider::codec_index_str(btav_a2dp_codec_index_t codec_index) {
-  return provider_info ? provider_info->CodecIndexStr(codec_index) : std::nullopt;
-}
-
-/***
- * Return true if the codec is supported for the session type
- * A2DP_HARDWARE_ENCODING_DATAPATH or A2DP_HARDWARE_DECODING_DATAPATH.
- ***/
-bool provider::supports_codec(btav_a2dp_codec_index_t codec_index) {
-  log::error("codec_index: {}", codec_index);
-  return provider_info ? provider_info->SupportsCodec(codec_index) : false;
-}
-
-/***
- * Return the A2DP capabilities for the selected codec.
- ***/
-bool provider::codec_info(btav_a2dp_codec_index_t codec_index, bluetooth::a2dp::CodecId* codec_id,
-                          uint8_t* codec_info, btav_a2dp_codec_config_t* codec_config) {
-  return provider_info
-                 ? provider_info->CodecCapabilities(codec_index, codec_id, codec_info, codec_config)
-                 : false;
 }
 
 /***
@@ -534,34 +467,27 @@ provider::get_a2dp_configuration(
   using ::aidl::android::hardware::bluetooth::audio::CodecId;
 
   BluetoothAudioClientInterface* hal_interface_to_use = nullptr;
-  if (offloading_hal_interface == nullptr) {
-     log::error("try to reopen offloading HAL interface ");
-     offloading_hal_interface = new BluetoothAudioClientInterface(
-             SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH, stream_callbacks_);
-     if (!offloading_hal_interface->IsValid()) {
-       log::error("the offloading HAL interface cannot be opened");
-       delete offloading_hal_interface;
-       offloading_hal_interface = nullptr;
-       return std::nullopt;
-     }
-  }
-  if (com_android_bluetooth_flags_a2dp_sink_offload()) {
-    if (is_source) {
-      hal_interface_to_use = offloading_hal_interface;
-      if (hal_interface_to_use == nullptr) {
-        log::error("the offloading HAL interface is not opened");
-        return std::nullopt;
-      }
-    } else {
-      hal_interface_to_use = decoder_offloading_hal_interface;
-      if (hal_interface_to_use == nullptr) {
-        log::error("the decoder offloading HAL interface is not opened");
-        return std::nullopt;
+
+  if (is_source) {
+    if (offloading_hal_interface == nullptr) {
+      log::warn("try to reopen offloading HAL interface");
+      auto* hal_interface = new BluetoothAudioClientInterface(
+              SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH, stream_callbacks_);
+      if (hal_interface->IsValid()) {
+        offloading_hal_interface = hal_interface;
+      } else {
+        delete hal_interface;
       }
     }
-  } else {
-    if (offloading_hal_interface == nullptr) {
+    hal_interface_to_use = offloading_hal_interface;
+    if (hal_interface_to_use == nullptr) {
       log::error("the offloading HAL interface is not opened");
+      return std::nullopt;
+    }
+  } else {
+    hal_interface_to_use = decoder_offloading_hal_interface;
+    if (hal_interface_to_use == nullptr) {
+      log::error("the decoder offloading HAL interface is not opened");
       return std::nullopt;
     }
   }
@@ -573,7 +499,6 @@ provider::get_a2dp_configuration(
     size_t capabilities_start = 0;
     size_t capabilities_end = 0;
     CodecId id;
-    log::info("codecId: {}", sep.capabilities[2]);
     switch (sep.capabilities[2]) {
       case A2DP_MEDIA_CT_SBC:
       case A2DP_MEDIA_CT_AAC: {
@@ -685,12 +610,9 @@ provider::get_a2dp_configuration(
 
   // Invoke the HAL GetAdpCapabilities method with the
   // remote capabilities.
-  std::optional<A2dpConfiguration> result = std::nullopt;
-  if (com_android_bluetooth_flags_a2dp_sink_offload()) {
-    result = hal_interface_to_use->GetA2dpConfiguration(a2dp_remote_capabilities, hint);
-  } else {
-    result = offloading_hal_interface->GetA2dpConfiguration(a2dp_remote_capabilities, hint);
-  }
+  std::optional<A2dpConfiguration> result =
+          hal_interface_to_use->GetA2dpConfiguration(a2dp_remote_capabilities, hint);
+
   // Convert the result configuration back to the stack's format.
   if (!result.has_value()) {
     log::info("provider cannot resolve the a2dp configuration");
@@ -701,54 +623,34 @@ provider::get_a2dp_configuration(
   log::debug("final bitrate from HAL: minBitrate={}bps, maxBitrate={}bps",
              result->parameters.minBitrate, result->parameters.maxBitrate);
   auto a2dp_configuration = convertA2dpConfiguration(result.value());
-  a2dp_configuration.codec_parameters.codec_type =
-          is_source ? provider_info->SourceCodecIndex(result->id).value()
-                    : provider_info->SinkCodecIndex(result->id).value();
-  a2dp_configuration.codec_parameters.codec_specific_1 = user_preferences.codec_specific_1;
-  if (result->parameters.lossless) {
-    a2dp_configuration.codec_parameters.codec_specific_3 &=
-          ~((int64_t)QHS_SUPPORT_MASK);
-    a2dp_configuration.codec_parameters.codec_specific_3 |=
-         (int64_t)QHS_SUPPORT_AVAILABLE;
-    // Check if codec is aptX Adaptive and if remote supports aptX Adaptive 2.2
-    if (result->id.getTag() == CodecId::vendor) {
-      auto vendor_codec = result->id.get<CodecId::vendor>();
-      uint32_t vendor_id = static_cast<uint32_t>(vendor_codec.id);
-      uint16_t codec_id = static_cast<uint16_t>(vendor_codec.codecId);
-      // Check if this is aptX Adaptive
-      if (vendor_id == A2DP_APTX_ADAPTIVE_VENDOR_ID &&
-          codec_id == A2DP_APTX_ADAPTIVE_CODEC_ID_BLUETOOTH) {
-        // Based on logs, codec_config[18] should be 0x01 and codec_config[19] should be 0x97
-        // for R2.2 support
-        // Check if codec_config has enough bytes
-        if (a2dp_configuration.codec_config[AVDT_CODEC_LENGTH_INDEX] ==
-          A2DP_APTX_ADAPTIVE_CODEC_LEN) {
-          uint8_t r2_2_version =
-          a2dp_configuration.codec_config[A2DP_APTX_ADAPTIVE_R2_X_VERSION_INDEX];
-          uint8_t r2_2_feature =
-          a2dp_configuration.codec_config[A2DP_APTX_ADAPTIVE_R2_X_FEATURE_INDEX];
+  if (!a2dp_configuration.has_value()) {
+    return std::nullopt;
+  }
 
-          // Check if codec_config[18] is 0x01
-          // Check if codec_config[19] supports source encoder and sink decoder
-          if (r2_2_version == A2DP_APTX_ADAPTIVE_CAP_EXT_VER_NUM &&
-            (r2_2_feature & A2DP_APTX_ADAPTIVE_SOURCE_ENCODER_R2_2_SUPPORTED) &&
-            (r2_2_feature & A2DP_APTX_ADAPTIVE_SINK_DECODER_R2_2_SUPPORTED)) {
-            a2dp_configuration.codec_parameters.codec_specific_3 &=
-                  ~((int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_MASK);
-            a2dp_configuration.codec_parameters.codec_specific_3 |=
-                (int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_AVAILABLE;
-          } else {
-            log::debug("aptX Adaptive R2.2 not supported by remote");
-            a2dp_configuration.codec_parameters.codec_specific_3 &=
-                  ~((int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_MASK);
-            a2dp_configuration.codec_parameters.codec_specific_3 |=
-                (int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_NOT_AVAILABLE;
-          }
-        }
-      }
+  if (hint.codecId.has_value() && hint.codecId.value() == result->id) {
+    a2dp_configuration->codec_parameters.codec_specific_1 = user_preferences.codec_specific_1;
+  }
+
+  if (result->parameters.lossless) {
+    auto& codec_specific_3 = a2dp_configuration->codec_parameters.codec_specific_3;
+    codec_specific_3 &= ~((int64_t)QHS_SUPPORT_MASK);
+    codec_specific_3 |= (int64_t)QHS_SUPPORT_AVAILABLE;
+
+    // Check if the codec is aptX Adaptive and if the remote supports aptX Adaptive R2.2.
+    const uint8_t* codec_config = a2dp_configuration->codec_config;
+    if (a2dp_configuration->codec_id ==
+                ::bluetooth::a2dp::CodecId::APTX_AD &&
+        codec_config[AVDT_CODEC_LENGTH_INDEX] == A2DP_APTX_ADAPTIVE_CODEC_LEN) {
+      uint8_t r2_2_version = codec_config[A2DP_APTX_ADAPTIVE_R2_X_VERSION_INDEX];
+      uint8_t r2_2_feature = codec_config[A2DP_APTX_ADAPTIVE_R2_X_FEATURE_INDEX];
+      bool r2_2_supported = r2_2_version == A2DP_APTX_ADAPTIVE_CAP_EXT_VER_NUM &&
+                            (r2_2_feature & A2DP_APTX_ADAPTIVE_SOURCE_ENCODER_R2_2_SUPPORTED) &&
+                            (r2_2_feature & A2DP_APTX_ADAPTIVE_SINK_DECODER_R2_2_SUPPORTED);
+
+      codec_specific_3 &= ~((int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_MASK);
+      codec_specific_3 |= r2_2_supported ? (int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_AVAILABLE
+                                         : (int64_t)APTX_ADAPTIVE_R2_2_SUPPORT_NOT_AVAILABLE;
     }
-  } else {
-    log::debug("Lossless is not supported by remote");
   }
   return a2dp_configuration;
 }
@@ -795,6 +697,16 @@ tA2DP_STATUS provider::parse_a2dp_configuration(::bluetooth::a2dp::CodecId codec
  * May return std::nullopt if the HAL Provider Info is empty.
  ***/
 std::optional<btav_a2dp_hal_provider_info_t> get_provider_info() {
+  if (!bluetooth::os::GetSystemPropertyBool(
+          "persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", false)) {
+    log::info("A2DP offload codec extensibility is disabled");
+    return std::nullopt;
+  }
+
+  if (cached_provider_info.has_value()) {
+    return cached_provider_info;
+  }
+
   auto source_provider_info = BluetoothAudioClientInterface::GetProviderInfo(
           SessionType::A2DP_HARDWARE_OFFLOAD_ENCODING_DATAPATH, nullptr);
 
@@ -808,24 +720,43 @@ std::optional<btav_a2dp_hal_provider_info_t> get_provider_info() {
 
   btav_a2dp_hal_provider_info_t codecs_info;
 
-  for (auto& codec_info : source_provider_info->codecInfos) {
-    auto source_codec = convertCodecInfo(codec_info);
-    if (source_codec.has_value()) {
-      log::debug("provider source codec: {}", source_codec.value().ToString());
-      codecs_info.source_codecs.push_back(source_codec.value());
+  if (source_provider_info.has_value()) {
+    for (auto& codec_info : source_provider_info->codecInfos) {
+      auto source_codec = convertCodecInfo(codec_info);
+      if (source_codec.has_value()) {
+        log::debug("provider source codec: {}", source_codec.value().ToString());
+        codecs_info.source_codecs.push_back(source_codec.value());
+      }
     }
   }
 
-  for (auto& codec_info : sink_provider_info->codecInfos) {
-    auto sink_codec = convertCodecInfo(codec_info);
-    if (sink_codec.has_value()) {
-      log::debug("provider sink codec: {}", sink_codec.value().ToString());
-      codecs_info.sink_codecs.push_back(sink_codec.value());
+  if (sink_provider_info.has_value()) {
+    for (auto& codec_info : sink_provider_info->codecInfos) {
+      auto sink_codec = convertCodecInfo(codec_info);
+      if (sink_codec.has_value()) {
+        log::debug("provider sink codec: {}", sink_codec.value().ToString());
+        codecs_info.sink_codecs.push_back(sink_codec.value());
+      }
     }
   }
 
   log::info("successfully loaded provider info");
-  return std::make_optional<btav_a2dp_hal_provider_info_t>(codecs_info);
+  cached_provider_info = std::make_optional<btav_a2dp_hal_provider_info_t>(codecs_info);
+  return cached_provider_info;
+}
+
+btav_a2dp_codec_sample_rate_t get_supported_pcm_sample_rates() {
+  auto capabilities = BluetoothAudioClientInterface::GetAudioCapabilities(
+          SessionType::A2DP_SOFTWARE_ENCODING_DATAPATH);
+
+  btav_a2dp_codec_sample_rate_t sample_rates = BTAV_A2DP_CODEC_SAMPLE_RATE_NONE;
+  for (auto const& capability : capabilities) {
+    if (capability.getTag() == AudioCapabilities::Tag::pcmCapabilities) {
+      auto const& pcm_caps = capability.get<AudioCapabilities::Tag::pcmCapabilities>();
+      sample_rates |= convertSampleRate(pcm_caps.sampleRateHz);
+    }
+  }
+  return sample_rates;
 }
 
 }  // namespace a2dp

@@ -28,6 +28,7 @@
 #include "stack/include/btm_inq.h"
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
 #include <bluetooth/types/uuid.h>
 #include <com_android_bluetooth_flags.h>
@@ -36,6 +37,9 @@
 #include <string.h>
 
 #include <mutex>
+#include <optional>
+#include <span>
+#include <utility>
 
 #include "btif/include/btif_dm.h"
 #include "common/time_util.h"
@@ -47,7 +51,6 @@
 #include "main/shim/entry.h"
 #include "main/shim/helpers.h"
 #include "osi/include/allocator.h"
-#include "osi/include/properties.h"
 #include "packet/bit_inserter.h"
 #include "stack/btm/btm_ble_int.h"
 #include "stack/btm/btm_device_record.h"
@@ -140,30 +143,6 @@ using bluetooth::hci::Lap;
 #define BTM_INQ_DEBUG FALSE
 #endif
 
-#ifndef PROPERTY_PAGE_SCAN_TYPE
-#define PROPERTY_PAGE_SCAN_TYPE "bluetooth.core.classic.page_scan_type"
-#endif
-
-#ifndef PROPERTY_PAGE_SCAN_INTERVAL
-#define PROPERTY_PAGE_SCAN_INTERVAL "bluetooth.core.classic.page_scan_interval"
-#endif
-
-#ifndef PROPERTY_PAGE_SCAN_WINDOW
-#define PROPERTY_PAGE_SCAN_WINDOW "bluetooth.core.classic.page_scan_window"
-#endif
-
-#ifndef PROPERTY_INQ_SCAN_TYPE
-#define PROPERTY_INQ_SCAN_TYPE "bluetooth.core.classic.inq_scan_type"
-#endif
-
-#ifndef PROPERTY_INQ_SCAN_INTERVAL
-#define PROPERTY_INQ_SCAN_INTERVAL "bluetooth.core.classic.inq_scan_interval"
-#endif
-
-#ifndef PROPERTY_INQ_SCAN_WINDOW
-#define PROPERTY_INQ_SCAN_WINDOW "bluetooth.core.classic.inq_scan_window"
-#endif
-
 #ifndef PROPERTY_INQ_BY_RSSI
 #define PROPERTY_INQ_BY_RSSI "persist.bluetooth.inq_by_rssi"
 #endif
@@ -238,7 +217,22 @@ static const uint8_t* btm_eir_get_uuid_list(const uint8_t* p_eir, size_t eir_len
 static void btm_set_eir_uuid(const uint8_t* p_eir, tBTM_INQ_RESULTS* p_results);
 static void btm_process_cancel_complete(tHCI_STATUS status, uint8_t mode);
 static void on_incoming_hci_event(EventView event);
-static bool is_inquery_by_rssi() { return osi_property_get_bool(PROPERTY_INQ_BY_RSSI, false); }
+static bool is_inquery_by_rssi() {
+  return bluetooth::os::GetSystemPropertyBool(PROPERTY_INQ_BY_RSSI, false);
+}
+
+// Returns true if rssi_a is considered stronger than rssi_b.
+// BTM_INQ_RES_IGNORE_RSSI (0x7f / 127) represents "no RSSI" and is treated
+// as weaker than any valid RSSI.
+static bool is_rssi_stronger(int8_t rssi_a, int8_t rssi_b) {
+  if (rssi_a == BTM_INQ_RES_IGNORE_RSSI) {
+    return false;
+  }
+  if (rssi_b == BTM_INQ_RES_IGNORE_RSSI) {
+    return true;
+  }
+  return rssi_a > rssi_b;
+}
 
 /*******************************************************************************
  *
@@ -288,9 +282,11 @@ tBTM_STATUS BTM_SetDiscoverability(uint16_t inq_mode) {
     scan_mode |= HCI_INQUIRY_SCAN_ENABLED;
   }
 
-  const uint16_t window = osi_property_get_int32(PROPERTY_INQ_SCAN_WINDOW, BTM_DEFAULT_DISC_WINDOW);
+  const uint16_t window = android::sysprop::bluetooth::Core::getClassicInquiryScanWindow().value_or(
+          BTM_DEFAULT_DISC_WINDOW);
   const uint16_t interval =
-          osi_property_get_int32(PROPERTY_INQ_SCAN_INTERVAL, BTM_DEFAULT_DISC_INTERVAL);
+          android::sysprop::bluetooth::Core::getClassicInquiryScanInterval().value_or(
+                  BTM_DEFAULT_DISC_INTERVAL);
 
   /* Send down the inquiry scan window and period if changed */
   if ((window != btm_cb.btm_inq_vars.inq_scan_window) ||
@@ -333,7 +329,8 @@ tBTM_STATUS BTM_SetDiscoverability(uint16_t inq_mode) {
 void BTM_EnableInterlacedInquiryScan() {
   log::verbose("");
 
-  uint16_t inq_scan_type = osi_property_get_int32(PROPERTY_INQ_SCAN_TYPE, BTM_SCAN_TYPE_INTERLACED);
+  uint16_t inq_scan_type = android::sysprop::bluetooth::Core::getClassicInquiryScanType().value_or(
+          BTM_SCAN_TYPE_INTERLACED);
 
   if (!bluetooth::shim::GetController()->SupportsInterlacedInquiryScan() ||
       inq_scan_type != BTM_SCAN_TYPE_INTERLACED ||
@@ -354,8 +351,8 @@ void BTM_EnableInterlacedInquiryScan() {
 void BTM_EnableInterlacedPageScan() {
   log::verbose("");
 
-  uint16_t page_scan_type =
-          osi_property_get_int32(PROPERTY_PAGE_SCAN_TYPE, BTM_SCAN_TYPE_INTERLACED);
+  uint16_t page_scan_type = android::sysprop::bluetooth::Core::getClassicPageScanType().value_or(
+          BTM_SCAN_TYPE_INTERLACED);
 
   if (!bluetooth::shim::GetController()->SupportsInterlacedInquiryScan() ||
       page_scan_type != BTM_SCAN_TYPE_INTERLACED ||
@@ -440,11 +437,11 @@ tBTM_STATUS BTM_SetConnectability(uint16_t page_mode) {
     scan_mode |= HCI_PAGE_SCAN_ENABLED;
   }
 
-  const uint16_t window =
-          osi_property_get_int32(PROPERTY_PAGE_SCAN_WINDOW, BTM_DEFAULT_CONN_WINDOW);
+  const uint16_t window = android::sysprop::bluetooth::Core::getClassicPageScanWindow().value_or(
+          BTM_DEFAULT_CONN_WINDOW);
   const uint16_t interval =
-          osi_property_get_int32(PROPERTY_PAGE_SCAN_INTERVAL, BTM_DEFAULT_CONN_INTERVAL);
-
+          android::sysprop::bluetooth::Core::getClassicPageScanInterval().value_or(
+                  BTM_DEFAULT_CONN_INTERVAL);
   log::verbose("mode={} [NonConn-0, Conn-1], page scan interval=({} * 0.625)ms", page_mode,
                interval);
 
@@ -547,13 +544,13 @@ void BTM_CancelInquiry(void) {
   if ((btm_cb.btm_inq_vars.inq_active & BTM_INQUIRY_ACTIVE_MASK) != 0) {
     btm_cb.btm_inq_vars.inq_active = BTM_INQUIRY_INACTIVE;
     btm_cb.btm_inq_vars.state = BTM_INQ_INACTIVE_STATE;
-    btm_cb.btm_inq_vars.p_inq_results_cb = NULL; /* Do not notify caller anymore */
-    btm_cb.btm_inq_vars.p_inq_cmpl_cb = NULL;    /* Do not notify caller anymore */
+    btm_cb.btm_inq_vars.p_inq_results_cb = nullptr; /* Do not notify caller anymore */
+    btm_cb.btm_inq_vars.p_inq_cmpl_cb = nullptr;    /* Do not notify caller anymore */
 
     if ((btm_cb.btm_inq_vars.inqparms.mode & BTM_GENERAL_INQUIRY) != 0) {
       bluetooth::shim::GetHciLayer()->EnqueueCommand(
               InquiryCancelBuilder::Create(),
-              get_main_thread()->BindOnce([](CommandCompleteView complete_view) {
+              get_main_thread()->BindOnce([](const CommandCompleteView& complete_view) {
                 check_complete<InquiryCancelCompleteView>(complete_view);
                 btm_process_cancel_complete(HCI_SUCCESS, BTM_GENERAL_INQUIRY);
               }));
@@ -647,11 +644,9 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
   /* Only one active inquiry is allowed in this implementation.
      Also do not allow an inquiry if the inquiry filter is being updated */
   if (btm_cb.btm_inq_vars.inq_active) {
-    log::warn(
-            "Active device discovery already in progress inq_active:0x{:02x} "
-            "state:{} counter:{}",
-            btm_cb.btm_inq_vars.inq_active, btm_cb.btm_inq_vars.state,
-            btm_cb.btm_inq_vars.inq_counter);
+    log::warn("Active device discovery already in progress inq_active:0x{:02x} state:{} counter:{}",
+              btm_cb.btm_inq_vars.inq_active, btm_cb.btm_inq_vars.state,
+              btm_cb.btm_inq_vars.inq_counter);
     btm_cb.neighbor.inquiry_history_->Push({
             .status = tBTM_INQUIRY_CMPL::NOT_STARTED,
     });
@@ -661,16 +656,16 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
   if (btm_cb.btm_inq_vars.registered_for_hci_events == false) {
     bluetooth::shim::GetHciLayer()->RegisterEventHandler(
             EventCode::INQUIRY_COMPLETE,
-            get_main_thread()->Bind([](EventView event) { on_incoming_hci_event(event); }));
+            get_main_thread()->Bind([](const EventView& event) { on_incoming_hci_event(event); }));
     bluetooth::shim::GetHciLayer()->RegisterEventHandler(
             EventCode::INQUIRY_RESULT,
-            get_main_thread()->Bind([](EventView event) { on_incoming_hci_event(event); }));
+            get_main_thread()->Bind([](const EventView& event) { on_incoming_hci_event(event); }));
     bluetooth::shim::GetHciLayer()->RegisterEventHandler(
             EventCode::INQUIRY_RESULT_WITH_RSSI,
-            get_main_thread()->Bind([](EventView event) { on_incoming_hci_event(event); }));
+            get_main_thread()->Bind([](const EventView& event) { on_incoming_hci_event(event); }));
     bluetooth::shim::GetHciLayer()->RegisterEventHandler(
             EventCode::EXTENDED_INQUIRY_RESULT,
-            get_main_thread()->Bind([](EventView event) { on_incoming_hci_event(event); }));
+            get_main_thread()->Bind([](const EventView& event) { on_incoming_hci_event(event); }));
 
     btm_cb.btm_inq_vars.registered_for_hci_events = true;
   }
@@ -689,8 +684,8 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
                                            ? ""
                                            : "ERROR Already in progress"));
 
-  const uint8_t inq_length =
-          osi_property_get_int32(PROPERTY_INQ_LENGTH, BTIF_DM_DEFAULT_INQ_MAX_DURATION);
+  const uint8_t inq_length = bluetooth::os::GetSystemPropertyUint32(
+          PROPERTY_INQ_LENGTH, BTIF_DM_DEFAULT_INQ_MAX_DURATION);
 
   /* Save the inquiry parameters to be used upon the completion of
    * setting/clearing the inquiry filter */
@@ -711,7 +706,8 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
           .results = 0,
   };
 
-  log::debug("Starting device discovery inq_active:0x{:02x}", btm_cb.btm_inq_vars.inq_active);
+  log::info("Starting device discovery (Classic Inquiry) inq_active:0x{:02x}",
+            btm_cb.btm_inq_vars.inq_active);
 
   // Also do BLE scanning here if we aren't limiting discovery to classic only.
   // This path does not play nicely with GD BLE scanning and may cause issues
@@ -728,7 +724,7 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
   // TODO: Register for the inquiry interface and use that
   bluetooth::shim::GetHciLayer()->EnqueueCommand(
           InquiryBuilder::Create(lap, btm_cb.btm_inq_vars.inqparms.duration, 0),
-          get_main_thread()->BindOnce([](CommandStatusView status_view) {
+          get_main_thread()->BindOnce([](const CommandStatusView& status_view) {
             log::assert_that(status_view.IsValid(), "assert failed: status_view.IsValid()");
             auto status = status_view.GetStatus();
             if (status == ErrorCode::SUCCESS) {
@@ -740,6 +736,9 @@ tBTM_STATUS BTM_StartInquiry(tBTM_INQ_RESULTS_CB* p_results_cb, tBTM_INQUIRY_CMP
               BTIF_dm_report_inquiry_status_change(tBTM_INQUIRY_STATE::BTM_INQUIRY_STARTED);
             } else {
               log::info("Inquiry failed to start status: {}", ErrorCodeText(status));
+              BTM_CancelLeScan();
+              btm_process_cancel_complete(to_hci_status_code(static_cast<uint8_t>(status)),
+                                          BTM_GENERAL_INQUIRY | BTM_BLE_GENERAL_INQUIRY);
             }
           }));
 
@@ -906,7 +905,7 @@ void btm_inq_db_reset(void) {
   tBTM_REMOTE_DEV_NAME rem_name = {};
   uint8_t temp_inq_active;
 
-  log::debug("Resetting inquiry database");
+  log::info("Resetting inquiry database");
 
   /* If an inquiry or periodic inquiry is active, reset the mode to inactive */
   if (btm_cb.btm_inq_vars.inq_active != BTM_INQUIRY_INACTIVE) {
@@ -939,13 +938,13 @@ void btm_inq_db_reset(void) {
       rem_name.hci_status = HCI_SUCCESS;
 
       (*btm_cb.rnr.p_remname_cmpl_cb)(&rem_name);
-      btm_cb.rnr.p_remname_cmpl_cb = NULL;
+      btm_cb.rnr.p_remname_cmpl_cb = nullptr;
     }
   }
 
   btm_cb.btm_inq_vars.state = BTM_INQ_INACTIVE_STATE;
-  btm_cb.btm_inq_vars.p_inq_results_cb = NULL;
-  btm_clr_inq_db(NULL); /* Clear out all the entries in the database */
+  btm_cb.btm_inq_vars.p_inq_results_cb = nullptr;
+  btm_clr_inq_db(nullptr); /* Clear out all the entries in the database */
   btm_clr_inq_result_flt();
 
   btm_cb.btm_inq_vars.discoverable_mode = BTM_NON_DISCOVERABLE;
@@ -980,7 +979,7 @@ static void btm_clr_inq_db(const RawAddress* p_bda) {
   for (xx = 0; xx < BTM_INQ_DB_SIZE; xx++, p_ent++) {
     if (p_ent->in_use) {
       /* If this is the specified BD_ADDR or clearing all devices */
-      if (p_bda == NULL || (p_ent->inq_info.results.remote_bd_addr == *p_bda)) {
+      if (p_bda == nullptr || (p_ent->inq_info.results.remote_bd_addr == *p_bda)) {
         p_ent->in_use = false;
       }
     }
@@ -1096,10 +1095,13 @@ tINQ_DB_ENT* btm_inq_db_find(const RawAddress& p_bda) {
  * Returns          pointer to entry
  *
  ******************************************************************************/
-tINQ_DB_ENT* btm_inq_db_new(const RawAddress& p_bda, bool is_ble) {
+tINQ_DB_ENT* btm_inq_db_new(const RawAddress& bda, bool is_ble) {
   uint16_t xx = 0, yy = 0;
   uint32_t ot = 0xFFFFFFFF;
-  int8_t i_rssi = 0;
+
+  // 126 is the maximum possible valid RSSI, acting as an initial 'infinitely strong' value
+  // since 127 means 'no RSSI' (weakest).
+  int8_t min_rssi = 126;
 
   if (is_ble) {
     yy = BTM_INQ_DB_SIZE / 2;
@@ -1114,16 +1116,17 @@ tINQ_DB_ENT* btm_inq_db_new(const RawAddress& p_bda, bool is_ble) {
   for (xx = 0; xx < BTM_INQ_DB_SIZE / 2; xx++, p_ent++) {
     if (!p_ent->in_use) {
       memset(p_ent, 0, sizeof(tINQ_DB_ENT));
-      p_ent->inq_info.results.remote_bd_addr = p_bda;
+      p_ent->inq_info.results.remote_bd_addr = bda;
+      p_ent->inq_info.results.rssi = BTM_INQ_RES_IGNORE_RSSI;
       p_ent->in_use = true;
 
       return p_ent;
     }
 
     if (is_inquery_by_rssi()) {
-      if (p_ent->inq_info.results.rssi < i_rssi) {
+      if (is_rssi_stronger(min_rssi, p_ent->inq_info.results.rssi)) {
         p_old = p_ent;
-        i_rssi = p_ent->inq_info.results.rssi;
+        min_rssi = p_ent->inq_info.results.rssi;
       }
     } else {
       if (p_ent->time_of_resp < ot) {
@@ -1136,7 +1139,8 @@ tINQ_DB_ENT* btm_inq_db_new(const RawAddress& p_bda, bool is_ble) {
   /* If here, no free entry found. Return the oldest. */
 
   memset(p_old, 0, sizeof(tINQ_DB_ENT));
-  p_old->inq_info.results.remote_bd_addr = p_bda;
+  p_old->inq_info.results.remote_bd_addr = bda;
+  p_old->inq_info.results.rssi = BTM_INQ_RES_IGNORE_RSSI;
   p_old->in_use = true;
 
   return p_old;
@@ -1156,7 +1160,7 @@ tINQ_DB_ENT* btm_inq_db_new(const RawAddress& p_bda, bool is_ble) {
 static void btm_process_inq_results_standard(EventView event) {
   RawAddress bda;
   tINQ_DB_ENT* p_i;
-  tBTM_INQ_RESULTS* p_cur = NULL;
+  tBTM_INQ_RESULTS* p_cur = nullptr;
   bool is_new = true;
   tBTM_INQ_RESULTS_CB* p_inq_results_cb = btm_cb.btm_inq_vars.p_inq_results_cb;
   uint8_t page_scan_rep_mode = 0;
@@ -1164,18 +1168,18 @@ static void btm_process_inq_results_standard(EventView event) {
   uint8_t page_scan_mode = 0;
   DEV_CLASS dc;
   uint16_t clock_offset;
-  const uint8_t* p_eir_data = NULL;
+  const uint8_t* p_eir_data = nullptr;
 
-  log::debug("Received inquiry result inq_active:0x{:x} state:{}", btm_cb.btm_inq_vars.inq_active,
-             btm_cb.btm_inq_vars.state);
+  log::verbose("Received inquiry result inq_active:0x{:x} state:{}", btm_cb.btm_inq_vars.inq_active,
+               btm_cb.btm_inq_vars.state);
 
   /* Only process the results if the BR inquiry is still active */
   if (!(btm_cb.btm_inq_vars.inq_active & BTM_GENERAL_INQUIRY)) {
-    log::info("Inquiry is inactive so dropping inquiry result");
+    log::verbose("Inquiry is inactive so dropping inquiry result");
     return;
   }
 
-  auto standard_view = InquiryResultView::Create(event);
+  auto standard_view = InquiryResultView::Create(std::move(event));
   log::assert_that(standard_view.IsValid(), "assert failed: standard_view.IsValid()");
   auto responses = standard_view.GetResponses();
 
@@ -1197,7 +1201,7 @@ static void btm_process_inq_results_standard(EventView event) {
 
     /* If existing entry, use that, else get a new one (possibly reusing the
      * oldest) */
-    if (p_i == NULL) {
+    if (p_i == nullptr) {
       p_i = btm_inq_db_new(bda, false);
       is_new = true;
     } else {
@@ -1252,7 +1256,7 @@ static void btm_process_inq_results_standard(EventView event) {
     }
 
     if (is_new) {
-      p_eir_data = NULL;
+      p_eir_data = nullptr;
 
       /* If a callback is registered, call it with the results */
       if (p_inq_results_cb) {
@@ -1278,29 +1282,28 @@ static void btm_process_inq_results_standard(EventView event) {
 static void btm_process_inq_results_rssi(EventView event) {
   RawAddress bda;
   tINQ_DB_ENT* p_i;
-  tBTM_INQ_RESULTS* p_cur = NULL;
+  tBTM_INQ_RESULTS* p_cur = nullptr;
   bool is_new = true;
   bool update = false;
-  int8_t i_rssi;
   tBTM_INQ_RESULTS_CB* p_inq_results_cb = btm_cb.btm_inq_vars.p_inq_results_cb;
   uint8_t page_scan_rep_mode = 0;
   uint8_t page_scan_per_mode = 0;
   uint8_t page_scan_mode = 0;
-  uint8_t rssi = 0;
+  int8_t rssi = 0;
   DEV_CLASS dc;
   uint16_t clock_offset;
-  const uint8_t* p_eir_data = NULL;
+  const uint8_t* p_eir_data = nullptr;
 
-  log::debug("Received inquiry result inq_active:0x{:x} state:{}", btm_cb.btm_inq_vars.inq_active,
-             btm_cb.btm_inq_vars.state);
+  log::verbose("Received inquiry result inq_active:0x{:x} state:{}", btm_cb.btm_inq_vars.inq_active,
+               btm_cb.btm_inq_vars.state);
 
   /* Only process the results if the BR inquiry is still active */
   if (!(btm_cb.btm_inq_vars.inq_active & BTM_GENERAL_INQUIRY)) {
-    log::info("Inquiry is inactive so dropping inquiry result");
+    log::verbose("Inquiry is inactive so dropping inquiry result");
     return;
   }
 
-  auto rssi_view = InquiryResultWithRssiView::Create(event);
+  auto rssi_view = InquiryResultWithRssiView::Create(std::move(event));
   log::assert_that(rssi_view.IsValid(), "assert failed: rssi_view.IsValid()");
   auto responses = rssi_view.GetResponses();
 
@@ -1318,25 +1321,19 @@ static void btm_process_inq_results_rssi(EventView event) {
     dc[2] = response.class_of_device_.cod[0];
 
     clock_offset = response.clock_offset_;
-    rssi = response.rssi_;
+    rssi = static_cast<int8_t>(response.rssi_);
 
     p_i = btm_inq_db_find(bda);
 
     /* Check if this address has already been processed for this inquiry */
     if (btm_inq_find_bdaddr(bda)) {
-
-      /* By default suppose no update needed */
-      i_rssi = (int8_t)rssi;
-
-      /* If this new RSSI is higher than the last one */
-      if ((rssi != 0) && p_i &&
-          (i_rssi > p_i->inq_info.results.rssi ||
-           p_i->inq_info.results.rssi == 0
+      /* If this new RSSI is stronger than the last one */
+      if ((rssi != BTM_INQ_RES_IGNORE_RSSI) && p_i &&
+          (is_rssi_stronger(rssi, p_i->inq_info.results.rssi)
            /* BR/EDR inquiry information update */
            || (p_i->inq_info.results.device_type & BT_DEVICE_TYPE_BREDR) != 0)) {
         p_cur = &p_i->inq_info.results;
-        log::verbose("update RSSI new:{}, old:{}", i_rssi, p_cur->rssi);
-        p_cur->rssi = i_rssi;
+        log::verbose("update RSSI new:{}, old:{}", rssi, p_cur->rssi);
         update = true;
       } else {
         /* If no update needed continue with next response (if any) */
@@ -1346,7 +1343,7 @@ static void btm_process_inq_results_rssi(EventView event) {
 
     /* If existing entry, use that, else get a new one (possibly reusing the
      * oldest) */
-    if (p_i == NULL) {
+    if (p_i == nullptr) {
       p_i = btm_inq_db_new(bda, false);
       is_new = true;
     } else {
@@ -1361,7 +1358,7 @@ static void btm_process_inq_results_rssi(EventView event) {
     }
 
     /* keep updating RSSI to have latest value */
-    p_i->inq_info.results.rssi = (int8_t)rssi;
+    p_i->inq_info.results.rssi = rssi;
 
     p_cur = &p_i->inq_info.results;
 
@@ -1401,7 +1398,7 @@ static void btm_process_inq_results_rssi(EventView event) {
     }
 
     if (is_new || update) {
-      p_eir_data = NULL;
+      p_eir_data = nullptr;
 
       /* If a callback is registered, call it with the results */
       if (p_inq_results_cb) {
@@ -1427,15 +1424,14 @@ static void btm_process_inq_results_rssi(EventView event) {
 static void btm_process_inq_results_extended(EventView event) {
   RawAddress bda;
   tINQ_DB_ENT* p_i;
-  tBTM_INQ_RESULTS* p_cur = NULL;
+  tBTM_INQ_RESULTS* p_cur = nullptr;
   bool is_new = true;
   bool update = false;
-  int8_t i_rssi;
   tBTM_INQ_RESULTS_CB* p_inq_results_cb = btm_cb.btm_inq_vars.p_inq_results_cb;
   uint8_t page_scan_rep_mode = 0;
   uint8_t page_scan_per_mode = 0;
   uint8_t page_scan_mode = 0;
-  uint8_t rssi = 0;
+  int8_t rssi = 0;
   DEV_CLASS dc;
   uint16_t clock_offset;
 
@@ -1444,11 +1440,11 @@ static void btm_process_inq_results_extended(EventView event) {
 
   /* Only process the results if the BR inquiry is still active */
   if (!(btm_cb.btm_inq_vars.inq_active & BTM_GENERAL_INQUIRY)) {
-    log::info("Inquiry is inactive so dropping inquiry result");
+    log::verbose("Inquiry is inactive so dropping inquiry result");
     return;
   }
 
-  auto extended_view = ExtendedInquiryResultView::Create(event);
+  auto extended_view = ExtendedInquiryResultView::Create(std::move(event));
   log::assert_that(extended_view.IsValid(), "assert failed: extended_view.IsValid()");
 
   btm_cb.neighbor.classic_inquiry.results++;
@@ -1463,24 +1459,19 @@ static void btm_process_inq_results_extended(EventView event) {
     dc[1] = extended_view.GetClassOfDevice().cod[1];
     dc[2] = extended_view.GetClassOfDevice().cod[0];
     clock_offset = extended_view.GetClockOffset();
-    rssi = extended_view.GetRssi();
+    rssi = static_cast<int8_t>(extended_view.GetRssi());
 
     p_i = btm_inq_db_find(bda);
 
     /* Check if this address has already been processed for this inquiry */
     if (btm_inq_find_bdaddr(bda)) {
-      /* By default suppose no update needed */
-      i_rssi = (int8_t)rssi;
-
-      /* If this new RSSI is higher than the last one */
-      if ((rssi != 0) && p_i &&
-          (i_rssi > p_i->inq_info.results.rssi ||
-           p_i->inq_info.results.rssi == 0
+      /* If this new RSSI is stronger than the last one */
+      if ((rssi != BTM_INQ_RES_IGNORE_RSSI) && p_i &&
+          (is_rssi_stronger(rssi, p_i->inq_info.results.rssi)
            /* BR/EDR inquiry information update */
            || (p_i->inq_info.results.device_type & BT_DEVICE_TYPE_BREDR) != 0)) {
         p_cur = &p_i->inq_info.results;
-        log::verbose("update RSSI new:{}, old:{}", i_rssi, p_cur->rssi);
-        p_cur->rssi = i_rssi;
+        log::verbose("update RSSI new:{}, old:{}", rssi, p_cur->rssi);
         update = true;
       } else {
         /* If we received a second Extended Inq Event for an already */
@@ -1498,7 +1489,7 @@ static void btm_process_inq_results_extended(EventView event) {
 
     /* If existing entry, use that, else get a new one (possibly reusing the
      * oldest) */
-    if (p_i == NULL) {
+    if (p_i == nullptr) {
       p_i = btm_inq_db_new(bda, false);
       is_new = true;
     } else {
@@ -1515,7 +1506,7 @@ static void btm_process_inq_results_extended(EventView event) {
     }
 
     /* keep updating RSSI to have latest value */
-    p_i->inq_info.results.rssi = (int8_t)rssi;
+    p_i->inq_info.results.rssi = rssi;
 
     p_cur = &p_i->inq_info.results;
 
@@ -1611,7 +1602,7 @@ static void btm_sort_inq_result(void) {
   size = sizeof(tINQ_DB_ENT);
   for (xx = 0; xx < num_resp - 1; xx++, p_ent++) {
     for (yy = xx + 1, p_next = p_ent + 1; yy < num_resp; yy++, p_next++) {
-      if (p_ent->inq_info.results.rssi < p_next->inq_info.results.rssi) {
+      if (is_rssi_stronger(p_next->inq_info.results.rssi, p_ent->inq_info.results.rssi)) {
         memcpy(p_tmp, p_next, size);
         memcpy(p_next, p_ent, size);
         memcpy(p_ent, p_tmp, size);
@@ -1699,15 +1690,19 @@ void btm_process_inq_complete(tHCI_STATUS status, uint8_t mode) {
                           btm_cb.btm_inq_vars.inq_cmpl_info.resp_type[BTM_INQ_RESULT_EXTENDED],
                           hci_error_code_text(status)));
 
+      log::info("Classic inquiry complete duration_s:{:6.3f} results:{} status:{}",
+                (end_time_ms - btm_cb.neighbor.classic_inquiry.start_time_ms) / 1000.0,
+                btm_cb.neighbor.classic_inquiry.results, hci_error_code_text(status));
+
       btm_cb.neighbor.classic_inquiry.start_time_ms = 0;
       /* Clear the results callback if set */
-      btm_cb.btm_inq_vars.p_inq_results_cb = NULL;
+      btm_cb.btm_inq_vars.p_inq_results_cb = nullptr;
       btm_cb.btm_inq_vars.inq_active = BTM_INQUIRY_INACTIVE;
-      btm_cb.btm_inq_vars.p_inq_cmpl_cb = NULL;
+      btm_cb.btm_inq_vars.p_inq_cmpl_cb = nullptr;
 
     } else {
-      log::info("Inquiry params is not clear so not sending callback inq_parms:{}",
-                btm_cb.btm_inq_vars.inqparms.mode);
+      log::debug("Inquiry params is not clear so not sending callback inq_parms:{}",
+                 btm_cb.btm_inq_vars.inqparms.mode);
     }
   } else {
     log::error("Received inquiry complete when no inquiry was active");
@@ -1915,7 +1910,7 @@ uint8_t BTM_GetEirUuidList(const uint8_t* p_eir, size_t eir_len, uint8_t uuid_si
   char buff[Uuid::kNumBytes128 * 2 + 1];
 
   p_uuid_data = btm_eir_get_uuid_list(p_eir, eir_len, uuid_size, p_num_uuid, &type);
-  if (p_uuid_data == NULL) {
+  if (p_uuid_data == nullptr) {
     return 0x00;
   }
 
@@ -1968,9 +1963,7 @@ uint8_t BTM_GetEirUuidList(const uint8_t* p_eir, size_t eir_len, uint8_t uuid_si
  ******************************************************************************/
 static const uint8_t* btm_eir_get_uuid_list(const uint8_t* p_eir, size_t eir_len, uint8_t uuid_size,
                                             uint8_t* p_num_uuid, uint8_t* p_uuid_list_type) {
-  const uint8_t* p_uuid_data;
   uint8_t complete_type, more_type;
-  uint8_t uuid_len;
 
   switch (uuid_size) {
     case Uuid::kNumBytes16:
@@ -1987,20 +1980,47 @@ static const uint8_t* btm_eir_get_uuid_list(const uint8_t* p_eir, size_t eir_len
       break;
     default:
       *p_num_uuid = 0;
-      return NULL;
+      return nullptr;
       break;
   }
 
-  p_uuid_data = AdvertiseDataParser::GetFieldByType(p_eir, eir_len, complete_type, &uuid_len);
-  if (p_uuid_data == NULL) {
-    p_uuid_data = AdvertiseDataParser::GetFieldByType(p_eir, eir_len, more_type, &uuid_len);
-    *p_uuid_list_type = more_type;
-  } else {
-    *p_uuid_list_type = complete_type;
+  if (p_eir == nullptr) {
+    *p_num_uuid = 0;
+    return nullptr;
   }
 
-  *p_num_uuid = uuid_len / uuid_size;
-  return p_uuid_data;
+  if (com_android_bluetooth_flags_improve_advertise_data_parser_api()) {
+    std::span<const uint8_t> ad(p_eir, eir_len);
+    auto field = AdvertiseDataParser::GetField(ad, complete_type);
+    if (field.has_value()) {
+      *p_uuid_list_type = complete_type;
+    } else {
+      field = AdvertiseDataParser::GetField(ad, more_type);
+      if (field.has_value()) {
+        *p_uuid_list_type = more_type;
+      }
+    }
+
+    if (field.has_value()) {
+      *p_num_uuid = field->size() / uuid_size;
+      return field->data();
+    }
+    *p_num_uuid = 0;
+    return nullptr;
+  } else {
+    const uint8_t* p_uuid_data;
+    uint8_t uuid_len;
+    p_uuid_data = AdvertiseDataParser::GetFieldByType(p_eir, eir_len, complete_type, &uuid_len);
+    if (p_uuid_data == nullptr) {
+      p_uuid_data = AdvertiseDataParser::GetFieldByType(p_eir, eir_len, more_type, &uuid_len);
+      *p_uuid_list_type = more_type;
+    } else {
+      *p_uuid_list_type = complete_type;
+    }
+
+    *p_num_uuid = uuid_len / uuid_size;
+    return p_uuid_data;
+  }
 }
 
 /*******************************************************************************
@@ -2123,7 +2143,7 @@ static void btm_set_eir_uuid(const uint8_t* p_eir, tBTM_INQ_RESULTS* p_results) 
 }
 
 static void on_inquiry_complete(EventView event) {
-  auto complete = InquiryCompleteView::Create(event);
+  auto complete = InquiryCompleteView::Create(std::move(event));
   log::assert_that(complete.IsValid(), "assert failed: complete.IsValid()");
   auto status = to_hci_status_code(static_cast<uint8_t>(complete.GetStatus()));
 
@@ -2145,16 +2165,16 @@ static void on_incoming_hci_event(EventView event) {
   auto event_code = event.GetEventCode();
   switch (event_code) {
     case EventCode::INQUIRY_COMPLETE:
-      on_inquiry_complete(event);
+      on_inquiry_complete(std::move(event));
       break;
     case EventCode::INQUIRY_RESULT:
-      btm_process_inq_results_standard(event);
+      btm_process_inq_results_standard(std::move(event));
       break;
     case EventCode::INQUIRY_RESULT_WITH_RSSI:
-      btm_process_inq_results_rssi(event);
+      btm_process_inq_results_rssi(std::move(event));
       break;
     case EventCode::EXTENDED_INQUIRY_RESULT:
-      btm_process_inq_results_extended(event);
+      btm_process_inq_results_extended(std::move(event));
       break;
     default:
       log::warn("Dropping unhandled event: {}", EventCodeText(event_code));

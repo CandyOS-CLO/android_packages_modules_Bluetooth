@@ -93,7 +93,7 @@ class A2dpCodecConfig {
 
         // Check whether the codecConfig is selectable for this Bluetooth device.
         List<BluetoothCodecConfig> selectableCodecs = codecStatus.getCodecsSelectableCapabilities();
-        if (!selectableCodecs.stream().anyMatch(codec -> codec.isMandatoryCodec())) {
+        if (!selectableCodecs.stream().anyMatch(BluetoothCodecConfig::isMandatoryCodec)) {
             // Do not set codec preference to native if the selectableCodecs not contain mandatory
             // codec. The reason could be remote codec negotiation is not completed yet.
             Log.w(TAG, "setCodecConfigPreference: must have mandatory codec before changing.");
@@ -130,7 +130,7 @@ class A2dpCodecConfig {
         }
 
         AdapterService mAdapterService = AdapterService.deprecatedGetAdapterService();
-        final var a2dpService = mAdapterService.getA2dpService();
+        final var a2dpService = mAdapterService.getProfileManager().getA2dp();
         if(!a2dpService.isEmpty() && a2dpService.get().isA2dpExtensibilityEnabled()) {
             a2dpService.get().enableSetCodecConfig(true);
         }
@@ -141,6 +141,9 @@ class A2dpCodecConfig {
     }
 
     void enableOptionalCodecs(BluetoothDevice device, BluetoothCodecStatus currentCodecStatus) {
+        if (Flags.a2dpStoreOptionalCodecsDisabledDevicesInNative()) {
+            throw new IllegalStateException("a2dpStoreOptionalCodecsDisabledDevicesInNative");
+        }
         if (currentCodecStatus != null && !currentCodecStatus.getCodecConfig().isMandatoryCodec()) {
             Log.i(
                     TAG,
@@ -187,6 +190,9 @@ class A2dpCodecConfig {
     }
 
     void disableOptionalCodecs(BluetoothDevice device, BluetoothCodecConfig currentCodecConfig) {
+        if (Flags.a2dpStoreOptionalCodecsDisabledDevicesInNative()) {
+            throw new IllegalStateException("a2dpStoreOptionalCodecsDisabledDevicesInNative");
+        }
         if (currentCodecConfig != null && currentCodecConfig.isMandatoryCodec()) {
             Log.i(TAG, "disableOptionalCodecs: already using mandatory codec.");
             if (!Flags.synchronizeCodecPreferencesAndPriority()) {
@@ -322,7 +328,10 @@ class A2dpCodecConfig {
         }
 
         try {
-            value = resources.getInteger(R.integer.a2dp_source_codec_priority_opus);
+            value =
+                    SystemProperties.getInt(
+                            "bluetooth.a2dp.source.opus_priority.config",
+                            resources.getInteger(R.integer.a2dp_source_codec_priority_opus));
         } catch (NotFoundException e) {
             value = BluetoothCodecConfig.CODEC_PRIORITY_DEFAULT;
         }
@@ -409,31 +418,5 @@ class A2dpCodecConfig {
         codecConfigArray[codecCount++] = codecConfig;
 
         return codecConfigArray;
-    }
-
-    public void switchCodecByBufferSize(
-            BluetoothDevice device, boolean isLowLatency, int currentCodecType) {
-        if (Flags.a2dpHandleSaReconfigInNative()) {
-            throw new IllegalStateException("Reconfig is in native");
-        }
-        if ((isLowLatency && currentCodecType == BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS)
-                || (!isLowLatency
-                        && currentCodecType != BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS)) {
-            return;
-        }
-        BluetoothCodecConfig[] codecConfigArray = assignCodecConfigPriorities();
-        for (int i = 0; i < codecConfigArray.length; i++) {
-            BluetoothCodecConfig codecConfig = codecConfigArray[i];
-            if (codecConfig.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_OPUS) {
-                if (isLowLatency) {
-                    codecConfig.setCodecPriority(BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST);
-                } else {
-                    codecConfig.setCodecPriority(BluetoothCodecConfig.CODEC_PRIORITY_DISABLED);
-                }
-            } else {
-                codecConfigArray[i] = null;
-            }
-        }
-        mA2dpNativeInterface.setCodecConfigPreference(device, codecConfigArray);
     }
 }

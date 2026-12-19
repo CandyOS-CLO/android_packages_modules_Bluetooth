@@ -17,6 +17,7 @@ package com.android.bluetooth.map;
 
 import static java.util.Objects.requireNonNull;
 
+import android.annotation.NonNull;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 import android.content.Context;
@@ -24,10 +25,10 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.RemoteException;
 import android.os.SystemProperties;
+import android.sysprop.bluetooth.Core;
 import android.util.Log;
 
 import com.android.bluetooth.btservice.AdapterService;
-import com.android.bluetooth.Utils;
 import com.android.bluetooth.map.BluetoothMapContentObserver.Msg;
 import com.android.bluetooth.map.BluetoothMapUtils.TYPE;
 import com.android.bluetooth.obex.BluetoothObexTransport;
@@ -36,7 +37,6 @@ import com.android.bluetooth.obex.ObexServerSockets;
 import com.android.obex.ServerSession;
 
 import java.io.IOException;
-import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -54,7 +54,6 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
 
     private static final int SDP_MAP_MSG_TYPE_EMAIL = 0x01;
     private static final int SDP_MAP_MSG_TYPE_SMS_GSM = 0x02;
-    private static final int SDP_MAP_MSG_TYPE_SMS_CDMA = 0x04;
     private static final int SDP_MAP_MSG_TYPE_MMS = 0x08;
     private static final int SDP_MAP_MSG_TYPE_IM = 0x10;
 
@@ -142,9 +141,8 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
      * is changed. - If a MAS instance folderVersionCounter roles over - will not happen before a
      * long is too small to hold a unix time-stamp, hence is not handled.
      */
-    @SuppressWarnings("JavaUtilDate") // TODO: b/365629730 -- prefer Instant or LocalDate
     private void updateDbIdentifier() {
-        mDbIdentifier.set(Calendar.getInstance().getTime().getTime());
+        mDbIdentifier.set(System.currentTimeMillis());
     }
 
     /**
@@ -257,7 +255,7 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
         if (mServerSockets != null) {
             mAcceptNewConnections = true;
         } else {
-            mServerSockets = ObexServerSockets.create(mAdapterService, this);
+            mServerSockets = new ObexServerSockets.Builder(mAdapterService, this).build();
             mAcceptNewConnections = true;
 
             if (mServerSockets == null) {
@@ -308,8 +306,7 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
         int messageTypeFlags = 0;
         if (mEnableSmsMms) {
             masName = TYPE_SMS_MMS_STR;
-            messageTypeFlags |=
-                    SDP_MAP_MSG_TYPE_SMS_GSM | SDP_MAP_MSG_TYPE_SMS_CDMA | SDP_MAP_MSG_TYPE_MMS;
+            messageTypeFlags |= SDP_MAP_MSG_TYPE_SMS_GSM | SDP_MAP_MSG_TYPE_MMS;
         }
 
         if (mBaseUri != null) {
@@ -344,7 +341,7 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
             }
             case "map14" -> {
                 masVersion = SDP_MAP_MAS_VERSION_1_4;
-                sFeatureMask = (Utils.isPtsTestMode() ? SDP_MAP_MAS_FEATURES_1_4_PTS :
+                sFeatureMask = (Core.IsPtsModeEnabled() ? SDP_MAP_MAS_FEATURES_1_4_PTS :
                     SDP_MAP_MAS_FEATURES_1_4);
             }
             default -> {
@@ -495,7 +492,8 @@ public class BluetoothMapMasInstance implements IObexConnectionHandler {
     }
 
     @Override
-    public synchronized boolean onConnect(BluetoothDevice device, BluetoothSocket socket) {
+    public synchronized boolean onConnect(
+            @NonNull BluetoothDevice device, @NonNull BluetoothSocket socket) {
         if (!mAcceptNewConnections) {
             return false;
         }

@@ -33,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "bta/include/bta_le_audio_uuids.h"
@@ -118,6 +119,11 @@ static constexpr Uuid kSupportedAudioContextsCharacteristicUuid = Uuid::From16Bi
 static constexpr Uuid kSinkAudioStreamEndpointUuid = Uuid::From16Bit(0x2BC4);
 static constexpr Uuid kSourceAudioStreamEndpointUuid = Uuid::From16Bit(0x2BC5);
 static constexpr Uuid kAudioStreamEndpointControlPointCharacteristicUuid = Uuid::From16Bit(0x2BC6);
+/*  TODO b/535524647: replace with proper UUID definition when specification is approved.
+ *  Note: For IOP use Uuid::From16Bit(0x7FAB)
+ */
+static const Uuid kAudioStreamEndpointFeatures =
+        Uuid::FromString("072a900c-6509-427e-836e-07d9aca40a35").value();
 
 /* Telephony and Media Audio Service Characteristics */
 static constexpr Uuid kTelephonyMediaAudioProfileRoleCharacteristicUuid = Uuid::From16Bit(0x2B51);
@@ -127,6 +133,13 @@ static constexpr Uuid kRoleCharacteristicUuid = Uuid::From16Bit(0x2C00);
 static constexpr Uuid kUnicastGameGatewayCharacteristicUuid = Uuid::From16Bit(0x2C01);
 static constexpr Uuid kUnicastGameTerminalCharacteristicUuid = Uuid::From16Bit(0x2C02);
 }  // namespace uuid
+
+namespace pacs {
+/* PACS GATT Attribute Constants */
+constexpr uint16_t kPacRecordMinLen = 7;
+constexpr uint8_t kPacMetadataLenLen = 1;
+constexpr uint16_t kPacDiscoverRspMinLen = 1;
+}  // namespace pacs
 
 namespace codec_spec_conf {
 constexpr uint8_t SingleCapaToConfigHelper(uint16_t single_capability, uint8_t offset = 0) {
@@ -244,8 +257,13 @@ constexpr uint16_t kLeAudioCodecFrameLen155 = 155;
 
 }  // namespace codec_spec_conf
 
+// ASCS Features
+constexpr uint8_t kAscsFastEnableSupported = 0x01;
+constexpr uint8_t kAscsFastEnableWhileStreamingSupported = 0x02;
+
 constexpr uint8_t kInvalidCisId = 0xFF;
 constexpr uint16_t kInvalidCisConnHandle = 0xFFFF;
+constexpr uint16_t kUpdatePacketSequenceNumberUninitialized = 0xFFFF;
 
 namespace codec_spec_caps {
 uint16_t constexpr SamplingFreqConfig2Capability(uint8_t conf) {
@@ -425,6 +443,13 @@ enum class LeXAudioContextTypeMask : uint8_t {
 
 }  // namespace qcom_lex
 
+constexpr uint8_t kInvalidConfigId = 0xFF;
+constexpr uint8_t kInvalidTlGroupId = 0xFF;
+constexpr uint8_t kDefaultConfigId = 0;
+constexpr uint8_t kInvalidConfigGroupId = 0xFF;
+constexpr uint8_t kMaxTlGroupCount = 32;
+constexpr uint8_t kMaxConfigGroupId = 127;
+
 enum class CigState : uint8_t { NONE, CREATING, CREATED, REMOVING, RECOVERING, RECONFIGURING };
 
 /* ASE states according to BAP defined state machine states */
@@ -446,6 +471,27 @@ enum class CisState {
   DISCONNECTING,
 };
 
+enum class ConfigIdState : uint8_t {
+  UNKNOWN = 0x00,
+  INITIAL,
+  CREATING,
+  CREATED,
+  PENDING_UPDATE,
+  ACTIVE,
+};
+
+struct ConfigIdEntry {
+  ConfigIdEntry()
+      : config_id(std::nullopt),
+        config_group_id(kInvalidConfigGroupId),
+        tl_group_id(kInvalidTlGroupId),
+        state(ConfigIdState::UNKNOWN) {}
+  std::optional<uint8_t> config_id;
+  uint8_t config_group_id;
+  uint8_t tl_group_id;
+  ConfigIdState state;
+};
+
 enum class DataPathState {
   IDLE,
   CONFIGURING,
@@ -457,6 +503,37 @@ enum class CisType {
   CIS_TYPE_BIDIRECTIONAL,
   CIS_TYPE_UNIDIRECTIONAL_SINK,
   CIS_TYPE_UNIDIRECTIONAL_SOURCE,
+};
+
+enum class CisUpdateState {
+  /* Occurs in any ASE state upon the Controller's completion of the CIS Configuration Definition
+   * Procedure. In preparation for an IPU reconfiguration (e.g., CodecConfig or Fast Enable), the
+   * stack shall complete this procedure for a given configuration prior to its use.
+   */
+  CIS_CONFIG_CREATED,
+
+  /* Triggered by a dynamic switch on an active CIS.
+   * - "Fast Enable while Streaming" Supported: The Initiator performs the Fast Enable operation.
+   *   The ASE transitions to the ENABLING state as required by ASCS rules to manage the
+   *   configuration change.
+   * - "Fast Enable while Streaming" Not Supported: In-stream IPU reconfiguration is not permitted.
+   *   The stream must be disabled (transitioning the ASE to CODEC_CONFIGURED), parameters updated,
+   *   and the stream subsequently re-enabled.
+   */
+  CIS_CONFIG_INITIATED,
+
+  /* Occurs when the Link Layer update instant passes and the update procedure completes
+   * successfully. This event is restricted to the ASCS ENABLING state. Following completion, the
+   * ASE transitions back to the STREAMING state, either autonomously or through a successful
+   * Receiver Start Ready handshake.
+   */
+  CIS_CONFIG_COMPLETED,
+
+  /* Occurs upon the removal of an unused, alternate Config_ID from the Controller's memory.
+   * This is an administrative database update and shall not disconnect the active physical CIS
+   * or affect the active ASE state (which remains STREAMING).
+   */
+  CIS_CONFIG_REMOVED,
 };
 
 struct cis {
@@ -572,7 +649,7 @@ struct BidirectionalPair {
 };
 
 template <typename T>
-T get_bidirectional(BidirectionalPair<T> p);
+T get_bidirectional(const BidirectionalPair<T>& p);
 
 template <typename T>
 bool operator==(const types::BidirectionalPair<T>& lhs, const types::BidirectionalPair<T>& rhs) {
@@ -645,8 +722,8 @@ struct LeAudioCoreCodecConfig {
     return sampling_freq_map.count(sample_freq) ? sampling_freq_map.at(sample_freq) : 0;
   }
 
-  static uint32_t GetFrameDurationUs(uint8_t framn_dur) {
-    return frame_duration_map.count(framn_dur) ? frame_duration_map.at(framn_dur) : 0;
+  static uint32_t GetFrameDurationUs(uint8_t frame_dur) {
+    return frame_duration_map.count(frame_dur) ? frame_duration_map.at(frame_dur) : 0;
   }
 
   /** Returns the sampling frequency representation in Hz */
@@ -758,38 +835,28 @@ struct LeAudioMetadata {
 std::ostream& operator<<(std::ostream& os, const LeAudioMetadata& config);
 
 #define LTV_ENTRY_SAMPLING_FREQUENCY(value) \
-  { le_audio::codec_spec_conf::kLeAudioLtvTypeSamplingFreq, std::vector<uint8_t>({(value) & 0xFF}) }
+  {le_audio::codec_spec_conf::kLeAudioLtvTypeSamplingFreq, std::vector<uint8_t>({(value) & 0xFF})}
 
-#define LTV_ENTRY_FRAME_DURATION(value)                      \
-  {                                                          \
-    le_audio::codec_spec_conf::kLeAudioLtvTypeFrameDuration, \
-            std::vector<uint8_t>({(value) & 0xFF})           \
-  }
+#define LTV_ENTRY_FRAME_DURATION(value) \
+  {le_audio::codec_spec_conf::kLeAudioLtvTypeFrameDuration, std::vector<uint8_t>({(value) & 0xFF})}
 
-#define LTV_ENTRY_AUDIO_CHANNEL_ALLOCATION(value)                                          \
-  {                                                                                        \
-    le_audio::codec_spec_conf::kLeAudioLtvTypeAudioChannelAllocation,                      \
-            std::vector<uint8_t>({(uint8_t)(value) & 0xFF, (uint8_t)((value) << 8) & 0xFF, \
-                                  (uint8_t)((value) << 16) & 0xFF,                         \
-                                  (uint8_t)((value) << 24) & 0xFF})                        \
-  }
+#define LTV_ENTRY_AUDIO_CHANNEL_ALLOCATION(value)                                 \
+  {le_audio::codec_spec_conf::kLeAudioLtvTypeAudioChannelAllocation,              \
+   std::vector<uint8_t>({(uint8_t)(value) & 0xFF, (uint8_t)((value) << 8) & 0xFF, \
+                         (uint8_t)((value) << 16) & 0xFF, (uint8_t)((value) << 24) & 0xFF})}
 
-#define LTV_ENTRY_OCTETS_PER_CODEC_FRAME(value)                                             \
-  {                                                                                         \
-    le_audio::codec_spec_conf::kLeAudioLtvTypeOctetsPerCodecFrame,                          \
-            std::vector<uint8_t>({(uint8_t)(value) & 0xFF, (uint8_t)((value) << 8) & 0xFF}) \
-  }
+#define LTV_ENTRY_OCTETS_PER_CODEC_FRAME(value)                   \
+  {le_audio::codec_spec_conf::kLeAudioLtvTypeOctetsPerCodecFrame, \
+   std::vector<uint8_t>({(uint8_t)(value) & 0xFF, (uint8_t)((value) << 8) & 0xFF})}
 
-#define LTV_ENTRY_FRAME_BLOCKS_PER_SDU(value)                         \
-  {                                                                   \
-    le_audio::codec_spec_conf::kLeAudioLtvTypeCodecFrameBlocksPerSdu, \
-            std::vector<uint8_t>({(value) & 0xFF})                    \
-  }
+#define LTV_ENTRY_FRAME_BLOCKS_PER_SDU(value)                        \
+  {le_audio::codec_spec_conf::kLeAudioLtvTypeCodecFrameBlocksPerSdu, \
+   std::vector<uint8_t>({(value) & 0xFF})}
 
 class LeAudioLtvMap {
 public:
   LeAudioLtvMap(std::map<uint8_t, std::vector<uint8_t>> values)
-      : values(values),
+      : values(std::move(values)),
         value_hash(0),
         core_config(std::nullopt),
         core_capabilities(std::nullopt),
@@ -1413,6 +1480,8 @@ std::ostream& operator<<(std::ostream& os, const CigState& state);
 std::ostream& operator<<(std::ostream& os, const LeAudioCodecId& codec_id);
 std::ostream& operator<<(std::ostream& os, const LeAudioCoreCodecConfig& config);
 std::string contextTypeToStr(const LeAudioContextType& context);
+std::ostream& operator<<(std::ostream& os, const ConfigIdState& state);
+std::ostream& operator<<(std::ostream& os, const ConfigIdEntry& entry);
 std::ostream& operator<<(std::ostream& os, const LeAudioContextType& context);
 std::ostream& operator<<(std::ostream& os, const DataPathState& state);
 std::ostream& operator<<(std::ostream& os, const CisState& state);
@@ -1427,29 +1496,35 @@ std::ostream& operator<<(std::ostream& os, const CodecConfigSetting& config);
 
 struct QosConfigSetting {
   uint8_t target_latency;
+  uint8_t phy_bitmask;
   uint8_t retransmission_number;
   uint16_t max_transport_latency;
   int sduIntervalUs;
   int maxSdu;
+  std::vector<int> max_sdu_for_abr;
 
   bool operator!=(const QosConfigSetting& other) { return !(*this == other); }
 
   bool operator==(const QosConfigSetting& other) const {
-    return (target_latency == other.target_latency) &&
+    return (target_latency == other.target_latency) && (phy_bitmask == other.phy_bitmask) &&
            (retransmission_number == other.retransmission_number) &&
-           (max_transport_latency == other.max_transport_latency);
+           (max_transport_latency == other.max_transport_latency) &&
+           (sduIntervalUs == other.sduIntervalUs) && (maxSdu == other.maxSdu);
   }
 };
 
 std::ostream& operator<<(std::ostream& os, const QosConfigSetting& config);
 
 struct AseConfiguration {
-  AseConfiguration(CodecConfigSetting codec,
-                   QosConfigSetting qos = {.target_latency = 0,
-                                           .retransmission_number = 0,
-                                           .max_transport_latency = 0},
+  AseConfiguration(CodecConfigSetting codec, QosConfigSetting qos = {.target_latency = 0,
+                                                                     .phy_bitmask = 0,
+                                                                     .retransmission_number = 0,
+                                                                     .max_transport_latency = 0,
+                                                                     .sduIntervalUs = 0,
+                                                                     .maxSdu = 0},
                    CodecMetadataSetting metadata = {})
-      : codec(codec), qos(qos), vendor_metadata(metadata) {}
+      : codec(std::move(codec)), qos(std::move(qos)), validated_qos(std::nullopt),
+        vendor_metadata(std::move(metadata)) {}
 
   /* Whether the codec location is transparent to the controller */
   bool is_codec_in_controller = false;
@@ -1458,6 +1533,7 @@ struct AseConfiguration {
   CodecConfigSetting codec;
   QosConfigSetting qos;
   types::LeAudioLtvMap metadata;
+  std::optional<std::pair<RawAddress, AseQosConfiguration>> validated_qos;
 
   bool operator!=(const AseConfiguration& other) { return !(*this == other); }
 
@@ -1471,6 +1547,24 @@ struct AseConfiguration {
 
 std::ostream& operator<<(std::ostream& os, const AseConfiguration& config);
 
+struct LeAudioUpdateLatencySetting {
+  struct ConfigChangeConditionFlags {
+    static const int kWithTransportLatencyChange = 0x0001;
+    static const int kWithConfigParametersChange = 0x0002;
+    static const int kWithCodecTypeChange = 0x0004;
+    static const int kWithCisDirectionsChange = 0x0008;
+    static const int kWithPhyChange = 0x0010;
+  };
+
+  struct SuggestedLatencyRule {
+    uint32_t suggested_latency_ms;
+    uint32_t config_change_condition_flags;
+  };
+
+  uint32_t default_suggested_latency_ms;
+  std::vector<SuggestedLatencyRule> suggested_latency_rules;
+};
+
 /* Defined audio scenarios */
 struct AudioSetConfiguration {
   std::string name = "";
@@ -1478,10 +1572,43 @@ struct AudioSetConfiguration {
   uint8_t packing = bluetooth::hci::kIsoCigPackingInterleaved;
   types::BidirectionalPair<std::vector<struct AseConfiguration>> confs;
 
+  /* HAL latency settings update along with the config */
+  std::optional<LeAudioUpdateLatencySetting> latency_setting;
+
   bool operator!=(const AudioSetConfiguration& other) { return !(*this == other); }
 
   bool operator==(const AudioSetConfiguration& other) const {
     return (packing == other.packing) && (confs == other.confs);
+  }
+
+  bool hasValidatedQosConfig(const RawAddress& bd_addr) const {
+    bool has_valid_qos_config = false;
+    for (auto dir : {bluetooth::le_audio::types::kLeAudioDirectionSink,
+                     bluetooth::le_audio::types::kLeAudioDirectionSource}) {
+      for (const auto& config : confs.get(dir)) {
+        /* When bd_addr is kEmpty it means this function checks if whole group has validated QoS */
+        if (bd_addr == RawAddress::kEmpty) {
+          has_valid_qos_config = true;
+          if (!config.validated_qos) {
+            return false;
+          }
+        } else if (config.validated_qos && config.validated_qos->first == bd_addr) {
+          return true;
+        }
+      }
+    }
+    /* if we reached here with kEmpty, this is a success, otherwise false */
+    return has_valid_qos_config;
+  }
+
+  std::optional<AseQosConfiguration> getValidatedQosConfig(const RawAddress& bd_addr,
+                                                           uint8_t direction) const {
+    for (const auto& config : confs.get(direction)) {
+      if (config.validated_qos && config.validated_qos->first == bd_addr) {
+        return config.validated_qos->second;
+      }
+    }
+    return std::nullopt;
   }
 
   bool hasDsaBackChannel() const {
@@ -1516,6 +1643,34 @@ struct AudioSetConfiguration {
     return target_latencies;
   }
 
+  BidirectionalPair<uint32_t> getSduInterval() const {
+    BidirectionalPair<uint32_t> sdu_intervals = {0, 0};
+    /* same sdu interval is used for all the ASEs, just take first one */
+    if (!confs.sink.empty()) {
+      sdu_intervals.sink = confs.sink[0].qos.sduIntervalUs;
+    }
+
+    if (!confs.source.empty()) {
+      sdu_intervals.source = confs.source[0].qos.sduIntervalUs;
+    }
+
+    return sdu_intervals;
+  }
+
+  BidirectionalPair<uint32_t> getSamplingFrequencyHz() const {
+    BidirectionalPair<uint32_t> sampling_frequency = {0, 0};
+    /* same sampling frequency is used for all the ASEs, just take first one */
+    if (!confs.sink.empty()) {
+      sampling_frequency.sink = confs.sink[0].codec.GetSamplingFrequencyHz();
+    }
+
+    if (!confs.source.empty()) {
+      sampling_frequency.source = confs.source[0].codec.GetSamplingFrequencyHz();
+    }
+
+    return sampling_frequency;
+  }
+
   BidirectionalPair<uint16_t> getMaxSdu() const {
     BidirectionalPair<uint16_t> max_sdu = {0, 0};
     /* same max_sdu is used for all the ASEs, just take first one */
@@ -1529,6 +1684,19 @@ struct AudioSetConfiguration {
 
     return max_sdu;
   }
+
+  BidirectionalPair<uint16_t> getDefaultSdu() const {
+    BidirectionalPair<uint16_t> default_sdu = {0, 0};
+    if (!confs.sink.empty()) {
+      default_sdu.sink = confs.sink[0].qos.maxSdu;
+    }
+    if (!confs.source.empty()) {
+      default_sdu.source = confs.source[0].qos.maxSdu;
+    }
+    return default_sdu;
+  }
+
+  std::vector<types::BidirectionalPair<uint16_t>> GetAbrSduSizesToConfigure() const;
 };
 
 std::ostream& operator<<(std::ostream& os, const AudioSetConfiguration& config);
@@ -1602,6 +1770,8 @@ struct stream_config {
   uint8_t mode;
   uint16_t delay;
   std::vector<uint8_t> codec_spec_metadata;
+  uint16_t update_packet_sequence_number = kUpdatePacketSequenceNumberUninitialized;
+  bool is_abr = false;
 
   void clear() {
     stream_map.clear();
@@ -1611,6 +1781,8 @@ struct stream_config {
     octets_per_codec_frame = 0;
     codec_frames_blocks_per_sdu = 0;
     peer_delay_ms = 0;
+    update_packet_sequence_number = kUpdatePacketSequenceNumberUninitialized;
+    is_abr = false;
   }
 };
 
@@ -1654,7 +1826,7 @@ void send_vs_cmd(const uint8_t metadata_type, const uint8_t stream_ind,
 void AppendMetadataLtvEntryForCcidList(std::vector<uint8_t>& metadata,
                                        const std::vector<uint8_t>& ccid_list);
 void AppendMetadataLtvEntryForStreamingContext(std::vector<uint8_t>& metadata,
-                                               types::AudioContexts context_type);
+                                               const types::AudioContexts& context_type);
 uint8_t GetMaxCodecFramesPerSduFromPac(const types::acs_ac_record* pac_record);
 }  // namespace bluetooth::le_audio
 
@@ -1667,4 +1839,8 @@ struct formatter<bluetooth::le_audio::types::CisType>
 template <>
 struct formatter<bluetooth::le_audio::types::LeAudioConfigurationStrategy>
     : enum_formatter<bluetooth::le_audio::types::LeAudioConfigurationStrategy> {};
+template <>
+struct formatter<bluetooth::le_audio::types::ConfigIdState> : ostream_formatter {};
+template <>
+struct formatter<bluetooth::le_audio::types::ConfigIdEntry> : ostream_formatter {};
 }  // namespace std

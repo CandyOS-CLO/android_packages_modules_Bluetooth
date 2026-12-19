@@ -35,13 +35,13 @@
  ******************************************************************************/
 #if TEST_APP_INTERFACE == TRUE
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <hardware/bluetooth.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
 #include "btif_api.h"
-#include "btif_config.h"
 #include "stack/l2cap/internal/l2c_api.h"
 #include "stack/include/l2cdefs.h"
 #include "osi/include/allocator.h"
@@ -50,7 +50,6 @@
 #include "stack/l2cap/l2c_int.h"
 #include <cutils/properties.h>
 #include "stack/include/main_thread.h"
-#include "osi/include/properties.h"
 
 using namespace bluetooth;
 
@@ -317,7 +316,7 @@ static bt_status_t L2cap_coc_register(uint16_t psm,
   }
 
   if (!get_security_client_interface().BTM_SetSecurityLevel(
-          true, "ecfc_test", BTM_SEC_SERVICE_EATT, secLevel, psm, 0, 0)) {
+          true, "ecfc_test", 0, secLevel, psm, 0, 0)) {
     log::error("ECFC-L2CAP: BTM_SetSecurityLevel failed");
     return BT_STATUS_FAIL;
   }
@@ -465,7 +464,8 @@ static uint8_t L2cap_DataWrite(uint16_t cid, char* p_data, uint32_t len) {
   log::debug("L2cap_DataWrite:: Invoked");
   BT_HDR* p_msg = NULL;
   uint8_t *ptr, *p_start;
-  bool hdt_enabled = osi_property_get_bool("persist.vendor.qcom.bluetooth.hdt.enabled", false);
+  bool hdt_enabled = bluetooth::os::GetSystemPropertyBool(
+          "persist.vendor.qcom.bluetooth.hdt.enabled", false);
   if (hdt_enabled) {
     p_msg = (BT_HDR*)osi_malloc(OBX_LRG_DATA_BUF_SIZE);
   } else {

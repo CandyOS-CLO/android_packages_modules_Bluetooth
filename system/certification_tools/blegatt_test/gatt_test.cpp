@@ -515,26 +515,12 @@ static void subrate_change_cb(int conn_id, uint16_t subrate_factor, uint16_t lat
 }
 
 static btgatt_client_callbacks_t sGattClient_cb = {
-    register_client_cb,
-    connect_cb,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,  // register_for_notification_cb,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    subrate_change_cb,
+    .register_client_cb = register_client_cb,
+    .open_cb = connect_cb,
+};
+
+static bt_le_connection_callbacks_t sLeConnection_cb = {
+    .subrate_chg_cb = subrate_change_cb,
 };
 
 /************************************************************************************
@@ -1331,9 +1317,6 @@ static btgatt_server_callbacks_t sGattServer_cb = {
     indication_sent_cb,        // indication_sent_callback        indication_sent_cb;
     NULL,                      // congestion_callback             congestion_cb;
     NULL,                      // mtu_changed_callback            mtu_changed_cb;
-    NULL,                      // phy_updated_callback            phy_updated_cb;
-    NULL,                      // conn_updated_callback           conn_updated_cb;
-    NULL,                      // subrate_change_callback         subrate_chg_cb;
     NULL                       // characteristics_unoffloaded_callback characteristics_unoffloaded_cb;
 };
 
@@ -1357,7 +1340,7 @@ static void OperationCmpl_cb(uint16_t conn_id, tGATTC_OPTYPE op,
          status);
 }
 
-static void Connection_cb(tGATT_IF gatt_if, const RawAddress& bda,
+static void Connection_cb(AppId gatt_if, const RawAddress& bda,
                           uint16_t conn_id, bool connected,
                           tGATT_DISCONN_REASON reason,
                           tBT_TRANSPORT transport) {
@@ -1411,8 +1394,7 @@ static void GattReqExecWrite_cb(tCONN_ID conn_id, uint32_t trans_id,
          __FUNCTION__, conn_id, trans_id, exec_write);
 }
 
-static void GattReqMtuChanged_cb(tCONN_ID conn_id, const RawAddress& remote_bda,
-                                 uint16_t mtu) {
+static void GattMtuChanged_cb(tCONN_ID conn_id, uint16_t mtu, tGATT_STATUS status) {
   printf("%s:: conn_id=%d, mtu=%d\n", __FUNCTION__, conn_id, mtu);
 }
 
@@ -1431,21 +1413,16 @@ static bluetooth::stack::tGATT_REQ_CBACK sGattReqCB = {
     GattReqWriteCharacteristic_cb,
     GattReqWriteDescriptor_cb,
     GattReqExecWrite_cb,
-    GattReqMtuChanged_cb,
     GattReqConf_cb,
 };
 
-static bluetooth::stack::tGATT_CBACK sGattCB = {
+static bluetooth::stack::AppCallbacks sGattCB = {
     Connection_cb,
     OperationCmpl_cb,
     DiscoverRes_cb,
     DiscoverCmpl_cb,
     &sGattReqCB,
-    NULL,
-    NULL,
-    NULL,
-    NULL,
-    NULL /* p_subrate_chg_cb */
+    GattMtuChanged_cb,
 };
 
 /************************************************************************************
@@ -2223,7 +2200,7 @@ void check_return_status(int status) {
 
 static void do_set_localname(char* p) {
   printf("set name in progress: %s\n", p);
-  bt_property_t property = {BT_PROPERTY_BDNAME, static_cast<int>(strlen(p)), p};
+  bt_property_t property = {BT_PROPERTY_BDNAME, strlen(p), p};
   status = sBtInterface->set_adapter_property(&property);
 }
 
@@ -2333,25 +2310,14 @@ static int release_wake_lock(const char* lock_name) {
 }
 
 static bt_callbacks_t bt_callbacks = {
-    sizeof(bt_callbacks_t),
-    adapter_state_changed,
-    adapter_properties_changed, /*adapter_properties_cb */
-    NULL,                       /* remote_device_properties_cb */
-    NULL,                       /* device_found_cb */
-    discovery_state_changed,    /* discovery_state_changed_cb */
-    pin_request_cb,             /* pin_request_cb  */
-    ssp_request_cb,             /* ssp_request_cb  */
-    bond_state_changed_cb,      /*bond_state_changed_cb */
-    NULL,                       /* address_consolidate_cb */
-    NULL,
-    acl_state_changed, /* acl_state_changed_cb */
-    NULL,              /* thread_evt_cb */
-    NULL,              /*energy_info_cb*/
-    NULL,              /* link_quality_report_cb */
-    NULL,              /* generate_local_oob_data_cb */
-    NULL,              /* switch_buffer_size_cb */
-    NULL,              /* switch_codec_cb */
-    NULL};
+    .size = sizeof(bt_callbacks_t),
+    .adapter_properties_cb = adapter_properties_changed,
+    .discovery_state_changed_cb = discovery_state_changed,
+    .pin_request_cb = pin_request_cb,
+    .ssp_request_cb = ssp_request_cb,
+    .bond_state_changed_cb = bond_state_changed_cb,
+    .acl_state_changed_cb = acl_state_changed,
+};
 
 static bt_os_callouts_t bt_os_callbacks = {
     sizeof(bt_os_callouts_t), acquire_wake_lock, release_wake_lock};
@@ -2367,22 +2333,22 @@ static void l2test_l2c_connect_ind_cb(const RawAddress& bd_addr, uint16_t lcid,
   if (L2C_IS_VALID_COC_PSM(psm)) {
     if (psm == 200) {
       printf("No Resources Available\n");
-      result = tL2CAP_LE_RESULT_CODE::L2CAP_LE_RESULT_NO_RESOURCES;
+      result = tL2CAP_LE_RESULT_CODE::NO_RESOURCES;
     } else if (psm == 201) {
       printf("L2CAP_LE_CONN_INSUFFI_AUTHORIZATION \n");
-      result = tL2CAP_LE_RESULT_CODE::L2CAP_LE_RESULT_INSUFFICIENT_AUTHORIZATION;
+      result = tL2CAP_LE_RESULT_CODE::INSUFFICIENT_AUTHORIZATION;
     } else {
-      result = tL2CAP_LE_RESULT_CODE::L2CAP_LE_RESULT_CONN_OK;
+      result = tL2CAP_LE_RESULT_CODE::CONN_OK;
     }
     return;
   }
   if ((L2CAP_FCR_ERTM_MODE == g_Fcr_Mode) ||
       (L2CAP_FCR_STREAM_MODE == g_Fcr_Mode)) {
-    sL2capInterface->ErtmConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK,
-                                    (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK, &t_ertm_info);
+    sL2capInterface->ErtmConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::OK,
+                                    (uint16_t)tL2CAP_CONN::OK, &t_ertm_info);
   } else {
-    sL2capInterface->ConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK,
-                                (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK);
+    sL2capInterface->ConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::OK,
+                                (uint16_t)tL2CAP_CONN::OK);
   }
   {
     tL2CAP_CFG_INFO cfg;
@@ -2401,7 +2367,7 @@ static void l2test_l2c_connect_ind_cb(const RawAddress& bd_addr, uint16_t lcid,
 static void l2test_l2c_connect_cfm_cb(uint16_t lcid, tL2CAP_CONN result) {
   t_le_chnl_info* le_conn_info = le_get_conn_info_by_lcid(lcid);
   if (le_conn_info && L2C_IS_VALID_COC_PSM(le_conn_info->psm)) {
-    if (result == tL2CAP_CONN::L2CAP_CONN_OK) {
+    if (result == tL2CAP_CONN::OK) {
       g_ConnectionState = CONNECT;
     } else if (le_conn_info && !le_conn_info->is_server) {
       le_release_conn_info(le_conn_info);
@@ -2459,7 +2425,7 @@ static void l2test_l2c_disconnect_ind_cb(uint16_t lcid, bool ack_needed) {
   g_ConnectionState = DISCONNECTING;
   g_lcid = 0;
 }
-static void l2test_l2c_disconnect_cfm_cb(uint16_t lcid, uint16_t result) {
+static void l2test_l2c_disconnect_cfm_cb(uint16_t lcid, tL2CAP_CONN result) {
   t_le_chnl_info* le_conn_info = le_get_conn_info_by_lcid(lcid);
   /* release the conn info entry if it'a  client */
   if (le_conn_info && !le_conn_info->is_server) {
@@ -2467,7 +2433,7 @@ static void l2test_l2c_disconnect_cfm_cb(uint16_t lcid, uint16_t result) {
   }
 
   printf("l2test_le_l2c_disconnect_cfm_cb, cid=0x%x, result=%d\n", lcid,
-         result);
+         static_cast<int>(result));
   g_ConnectionState = DISCONNECT;
   g_lcid = 0;
 }
@@ -2539,7 +2505,7 @@ void l2test_ecfc_connect_cfm_cb(const RawAddress& bdaddr, uint16_t lcid,
   printf("l2test_ecfc_connect_cfm_cb LCID %d p_mtu %d result %d \n", lcid,
          peer_mtu, result);
   /* Update shared connection state so callers (e.g. BI-29-C test) can poll it */
-  if (result == tL2CAP_LE_RESULT_CODE::L2CAP_LE_RESULT_CONN_OK) {
+  if (result == tL2CAP_LE_RESULT_CODE::CONN_OK) {
     g_ConnectionState = CONNECT;
     g_lcid = lcid;
   } else {
@@ -2553,8 +2519,9 @@ void l2test_ecfc_reconfig_cfm_cb(const RawAddress& bdaddr, uint16_t lcid,
          is_local_cfg);
 }
 
-void l2test_error_cb(uint16_t lcid, uint16_t result) {
-  printf("l2test_error_cb lcid %d, result %d\n", lcid, result);
+void l2test_error_cb(uint16_t lcid, tL2CAP_CONN result) {
+  printf("l2test_error_cb lcid %d, result %d\n", lcid,
+         static_cast<int>(result));
   /* Signal connection failure so callers (e.g. BI-29-C test) can poll state */
   g_ConnectionState = DISCONNECT;
 }
@@ -2570,7 +2537,8 @@ static tL2CAP_APPL_INFO l2test_l2c_appl = {
     l2test_ecfc_reconfig_cfm_cb,  NULL};
 
 static btgatt_callbacks_t sGatt_cb = {
-    sizeof(btgatt_callbacks_t), &sGattClient_cb, &sGattServer_cb};
+    sizeof(btgatt_callbacks_t), &sGattClient_cb, &sGattServer_cb,
+    &sLeConnection_cb};
 void bdt_init(void) {
   bdt_log("INIT BT ");
   handle_value_map.clear(); // Clear handle_value_map during BT initialization
@@ -2610,6 +2578,7 @@ void bdt_enable(void) {
 
   if (sBtInterface && sBtInterface->bluetooth_enable_wrapper) {
      sBtInterface->bluetooth_enable_wrapper("gatt_tool");
+     adapter_state_changed(BT_STATE_ON);
      status = BT_STATUS_SUCCESS;
   } else {
       bdt_log("Error: wrapper interface not loaded");
@@ -2628,6 +2597,7 @@ void bdt_disable(void) {
 
   if (sBtInterface && sBtInterface->bluetooth_disable_wrapper) {
       sBtInterface->bluetooth_disable_wrapper();
+      adapter_state_changed(BT_STATE_OFF);
       status = BT_STATUS_SUCCESS;
   } else {
       bdt_log("Error: wrapper interface not loaded");
@@ -2727,7 +2697,6 @@ void do_le_cl_register(int idx, bool eatt_support) {
   } else {
     g_client_if = sGattInterface->Register(uuid, &sGattCB, eatt_support);
     sleep(2);
-    sGattInterface->StartIf(g_client_if);
   }
 }
 
@@ -2819,10 +2788,14 @@ void do_le_send_connect_req(int client_if, RawAddress bd_addr, int transport,
     // TODO need to add phy parameter as 0x07 for connection to all types of
     if (is_ext)
        BtStatus Ret = sGattIfaceScan->client->connect(client_if, bd_addr, 0, TRUE,
-                                            transport, FALSE, 0x01, 251, FALSE);
+                                            transport, FALSE, TRUE, FALSE,
+                                            BTGATT_PATH_LOSS_THRESHOLD_NO_FILTERING,
+                                            BTGATT_RSSI_THRESHOLD_NO_FILTERING);
     else
       BtStatus Ret = sGattIfaceScan->client->connect(g_client_if_scan, bd_addr, 0, TRUE,
-                                            transport, FALSE, 0x01, 251, FALSE);
+                                            transport, FALSE, TRUE, FALSE,
+                                            BTGATT_PATH_LOSS_THRESHOLD_NO_FILTERING,
+                                            BTGATT_RSSI_THRESHOLD_NO_FILTERING);
   } else if (transport == BT_TRANSPORT_BR_EDR) {
     // Outgoing Connection
     g_PSM = 31;
@@ -2887,7 +2860,7 @@ void do_le_conn_param_update(char* p) {
   timeout = get_hex(&p, -1);
   if (FALSE == GetBdAddr(p, &bd_addr)) return;
 
-  BtStatus Ret = sGattIfaceScan->client->conn_parameter_update(
+  BtStatus Ret = sGattIfaceScan->le_connection->conn_parameter_update(
       bd_addr, min_interval, max_interval, latency, timeout, 0, 0);
 }
 
@@ -2906,7 +2879,7 @@ void do_le_conn_subrate_req(char* p) {
   timeout = get_hex(&p, -1);
   if (FALSE == GetBdAddr(p, &bd_addr)) return;
 
-  BtStatus Ret = sGattIfaceScan->client->subrate_request(
+  BtStatus Ret = sGattIfaceScan->le_connection->subrate_request(
       bd_addr, subrate_min, subrate_max, max_latency, cont_num, timeout);
 }
 
@@ -2918,7 +2891,9 @@ void do_le_client_connect_auto(char* p) {
   if (FALSE == GetBdAddr(p, &bd_addr)) return;
   if (Btif_gatt_layer) {
     BtStatus Ret = sGattIfaceScan->client->connect(g_client_if_scan, bd_addr, 0, FALSE,
-                                          transport, FALSE, 0x01, 251, FALSE);
+                                          transport, FALSE, TRUE, FALSE,
+                                            BTGATT_PATH_LOSS_THRESHOLD_NO_FILTERING,
+                                            BTGATT_RSSI_THRESHOLD_NO_FILTERING);
   } else {
     ret = sGattInterface->Connect(g_client_if, bd_addr.address, FALSE,
                                   BT_TRANSPORT_LE);
@@ -3341,9 +3316,9 @@ void do_le_sr_register(int idx, bool eatt_support) {
 
   if (Btif_gatt_layer) {
 #if (EATT_IF_SUPPORTED == TRUE)
-    BtStatus Ret = sGattIfaceScan->server->register_server(bt_uuid, eatt_support);
+    BtStatus Ret = sGattIfaceScan->server->register_server(bt_uuid, "gatt_test_app", eatt_support);
 #else
-    BtStatus Ret = sGattIfaceScan->server->register_server(bt_uuid, false);
+    BtStatus Ret = sGattIfaceScan->server->register_server(bt_uuid, "gatt_test_app", false);
 #endif
   } else {
     g_server_if = sGattInterface->Register(uuid, &sGattCB, eatt_support);
@@ -4174,9 +4149,6 @@ static void process_cmd(char* p, unsigned char is_job) {
 }
 
 int main(int argc, char* argv[]) {
-  static btgatt_callbacks_t sGatt_cb = {sizeof(btgatt_callbacks_t),
-                                        &sGattClient_cb, &sGattServer_cb};
-
   config_permissions();
   bdt_log("\n:::::::::::::::::::::::::::::::::::::::::::::::::::");
   bdt_log(":: Bluedroid test app starting");

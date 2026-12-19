@@ -29,6 +29,7 @@ namespace acl_manager {
 
 class MockLeConnectionManagementCallbacks : public LeConnectionManagementCallbacks {
 public:
+  // clang-format off
   MOCK_METHOD(void, OnConnectionUpdate,
               (hci::ErrorCode hci_status, uint16_t connection_interval, uint16_t connection_latency,
                uint16_t supervision_timeout),
@@ -58,6 +59,7 @@ public:
               (hci::ErrorCode hci_status, uint8_t max_remote_page, uint8_t max_valid_page,
                (std::array<uint8_t, 248>) le_features),
               (override));
+  // clang-format on
 };
 
 }  // namespace acl_manager

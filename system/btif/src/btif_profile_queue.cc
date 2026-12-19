@@ -38,7 +38,7 @@
 #include <list>
 #include <string>
 
-#include "btif/include/stack_manager_t.h"
+#include "btif/include/stack_manager.h"
 #include "btif_common.h"
 #include "btif_status.h"
 
@@ -230,16 +230,16 @@ void btif_queue_advance_by_uuid(uint16_t uuid, const RawAddress* bda) {
       base::BindOnce(&queue_int_advance_by_uuid, uuid, *bda));
 }
 
-BtStatus btif_queue_connect_next(void) {
+void btif_queue_connect_next(void) {
   // The call must be on the JNI thread, otherwise the access to connect_queue
   // is not thread-safe.
   log::assert_that(is_on_jni_thread(), "assert failed: is_on_jni_thread()");
 
   if (connect_queue.empty()) {
-    return BtifStatus(FAIL);
+    return;
   }
   if (!stack_is_running()) {
-    return BtifStatus(UNEXPECTED_STATE);
+    return;
   }
 
   ConnectNode& head = connect_queue.front();
@@ -250,7 +250,7 @@ BtStatus btif_queue_connect_next(void) {
     log::info("connect {} failed, advance to next scheduled connection.", head.ToString());
     btif_queue_advance();
   }
-  return b_status;
+  return;
 }
 
 /*******************************************************************************

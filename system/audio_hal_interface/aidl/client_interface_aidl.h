@@ -113,6 +113,13 @@ public:
   IBluetoothAudioProvider::LeAudioDataPathConfigurationPair getLeAudioAseDatapathConfiguration(
           const std::optional<IBluetoothAudioProvider::StreamConfig>& sinkConfig,
           const std::optional<IBluetoothAudioProvider::StreamConfig>& sourceConfig);
+  virtual std::optional<::aidl::android::hardware::bluetooth::audio::IBluetoothAudioProvider::
+                                LeAudioAseCodecConfiguredResponse>
+  getLeAudioAseCodecConfiguredParameters(
+          const std::vector<::aidl::android::hardware::bluetooth::audio::LeAudioAseConfiguration>&
+                  in_sinkAseConfiguration,
+          const std::vector<::aidl::android::hardware::bluetooth::audio::LeAudioAseConfiguration>&
+                  in_sourceAseConfiguration) const;
 
   void onSinkAseMetadataChanged(IBluetoothAudioProvider::AseState state, int32_t cigId,
                                 int32_t cisId,
@@ -179,7 +186,7 @@ public:
    ***/
   BluetoothAudioSinkClientInterface(IBluetoothSinkTransportInstance* sink,
                                     bluetooth::common::MessageLoopThread* message_loop);
-  virtual ~BluetoothAudioSinkClientInterface();
+  ~BluetoothAudioSinkClientInterface() override;
 
   IBluetoothSinkTransportInstance* GetTransportInstance() const { return sink_; }
 
@@ -203,7 +210,7 @@ public:
    ***/
   BluetoothAudioSourceClientInterface(IBluetoothSourceTransportInstance* source,
                                       bluetooth::common::MessageLoopThread* message_loop);
-  virtual ~BluetoothAudioSourceClientInterface();
+  ~BluetoothAudioSourceClientInterface() override;
 
   IBluetoothSourceTransportInstance* GetTransportInstance() const { return source_; }
 

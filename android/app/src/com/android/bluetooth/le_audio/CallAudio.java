@@ -54,7 +54,6 @@ import android.util.Log;
 
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
-import com.android.bluetooth.Utils;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.hfp.HeadsetService;
 
@@ -142,7 +141,7 @@ public class CallAudio {
                         // LeAudio device is the latest/preferred BT routing device.
                         if (mActiveProfile == LE_AUDIO_VOICE) {
                             LeAudioService leAudioService =
-                                    mAdapterService.getLeAudioService().orElse(null);
+                                    mAdapterService.getProfileManager().getLeAudio().orElse(null);
                             if (leAudioService != null) {
                                 leAudioService.setActiveDevice(mActiveDevice);
                             }
@@ -167,7 +166,7 @@ public class CallAudio {
 
         mIsVoipLeaWarEnabled =
                 SystemProperties.getBoolean("persist.enable.bluetooth.voipleawar", false)
-                        && !Utils.isDualModeAudioEnabled();
+                        && !Util.isDualModeAudioEnabled();
         Log.i(TAG, "mIsVoipLeaWarEnabled: " + mIsVoipLeaWarEnabled);
         if (mIsVoipLeaWarEnabled) {
             HandlerThread thread = new HandlerThread("CallAudioHandler");
@@ -280,7 +279,7 @@ public class CallAudio {
                     + mActiveProfile + ", device=" + mActiveDevice + ")");
             return;
         }
-        LeAudioService leAudioService = mAdapterService.getLeAudioService().orElse(null);
+        LeAudioService leAudioService = mAdapterService.getProfileManager().getLeAudio().orElse(null);
         if (leAudioService == null) {
             Log.w(TAG, "reassertLeAudioActiveDevice: LeAudioService unavailable");
             return;
@@ -307,7 +306,7 @@ public class CallAudio {
                         + ", mActiveProfile:"
                         + mActiveProfile);
 
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (isVoipLeaWarEnabled() && mActiveDevice != null && mActiveProfile == LE_AUDIO_VOICE) {
             Log.i(TAG, "start VoIP call over LE AUDIO.");
 
@@ -358,7 +357,7 @@ public class CallAudio {
                         + ", mActiveProfile:"
                         + mActiveProfile);
 
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (mActiveDevice == null) {
             if (mVirtualCallStarted) {
                 mVirtualCallStarted = false;
@@ -473,7 +472,7 @@ public class CallAudio {
     private void broadcastConnStateChange(BluetoothDevice device, int fromState, int toState) {
         Log.d(TAG, "broadcastConnectionState " + device + ": " + fromState + "->" + toState);
 
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (headsetService.isEmpty()) {
             Log.w(TAG, "broadcastConnectionState: HeadsetService not initialized. Return!");
             return;
@@ -506,7 +505,7 @@ public class CallAudio {
     public void broadcastActiveDevice(BluetoothDevice device) {
         Log.d(TAG, "broadcastActiveDevice: " + device);
 
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (headsetService.isEmpty()) {
             Log.w(TAG, "broadcastActiveDevice: HeadsetService not initialized. Return!");
             return;
@@ -574,7 +573,7 @@ public class CallAudio {
     private void broadcastAudioState(BluetoothDevice device, int fromState, int toState) {
         Log.d(TAG, "broadcastAudioState " + device + ": " + fromState + "->" + toState);
 
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (headsetService.isEmpty()) {
             Log.d(TAG, "broadcastAudioState: HeadsetService not initialized. Return!");
             return;
@@ -642,7 +641,7 @@ public class CallAudio {
                 && callDevice.broadcastScoStatus != BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
             return true;
         }
-        final var headsetService = mAdapterService.getHeadsetService();
+        final var headsetService = mAdapterService.getProfileManager().getHeadset();
         if (headsetService.isPresent() && headsetService.get().isAudioConnected(device)) {
             Log.d(TAG, " isAudioConnected: real HFP SCO connected for " + device);
             return true;
@@ -690,7 +689,7 @@ public class CallAudio {
         handleBluetoothActiveDeviceChangedForVoipWar(
                 device, profile, mBroadcastedActiveDevice, mActiveProfile);
         if (device != null) {
-            final var headsetService = mAdapterService.getHeadsetService();
+            final var headsetService = mAdapterService.getProfileManager().getHeadset();
             if (headsetService.isPresent()
                     && !headsetService.get().isVirtualCallStarted()
                     && (headsetService.get().isInCall()
@@ -775,7 +774,7 @@ public class CallAudio {
         int otherProfileConnectionState = mCallDevice.profileConnStatus[(profileIndex + 1) % 2];
         Log.w(TAG, " otherProfileConnectionState: " + otherProfileConnectionState);
 
-        LeAudioService leAudioService = mAdapterService.getLeAudioService().orElse(null);
+        LeAudioService leAudioService = mAdapterService.getProfileManager().getLeAudio().orElse(null);
         if (leAudioService != null) {
             int currentGroupId = leAudioService.getGroupId(mActiveDevice);
             int groupId = leAudioService.getGroupId(device);

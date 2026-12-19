@@ -54,6 +54,7 @@ import com.android.internal.annotations.VisibleForTesting;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,7 +79,6 @@ public class HearingAidService extends ConnectableProfile {
     private final Map<BluetoothDevice, HearingAidStateMachine> mStateMachines = new HashMap<>();
     private final Map<BluetoothDevice, Long> mDeviceHiSyncIdMap = new ConcurrentHashMap<>();
     private final Map<BluetoothDevice, Integer> mDeviceCapabilitiesMap = new HashMap<>();
-    private final Map<Long, Boolean> mHiSyncIdConnectedMap = new HashMap<>();
     private final AudioManagerOnAudioDevicesAddedCallback mAudioManagerOnAudioDevicesAddedCallback =
             new AudioManagerOnAudioDevicesAddedCallback();
     private final AudioManagerOnAudioDevicesRemovedCallback
@@ -144,10 +144,9 @@ public class HearingAidService extends ConnectableProfile {
             mStateMachines.clear();
         }
 
-        // Clear HiSyncId map, capabilities map and HiSyncId Connected map
+        // Clear HiSyncId map and capabilities map
         mDeviceHiSyncIdMap.clear();
         mDeviceCapabilitiesMap.clear();
-        mHiSyncIdConnectedMap.clear();
 
         if (mStateMachinesThread != null) {
             try {
@@ -189,12 +188,23 @@ public class HearingAidService extends ConnectableProfile {
 
         long hiSyncId =
                 mDeviceHiSyncIdMap.getOrDefault(device, BluetoothHearingAid.HI_SYNC_ID_INVALID);
-
-        if (hiSyncId != mActiveDeviceHiSyncId
-                && hiSyncId != BluetoothHearingAid.HI_SYNC_ID_INVALID
-                && mActiveDeviceHiSyncId != BluetoothHearingAid.HI_SYNC_ID_INVALID) {
+        if (hiSyncId != BluetoothHearingAid.HI_SYNC_ID_INVALID) {
+            final HashSet<Long> processedHiSyncIds = new HashSet<>();
             for (BluetoothDevice connectedDevice : getConnectedDevices()) {
-                disconnect(connectedDevice);
+                final long connectedHiSyncId = getHiSyncId(connectedDevice);
+                if (hiSyncId != connectedHiSyncId
+                        && (connectedHiSyncId == BluetoothHearingAid.HI_SYNC_ID_INVALID
+                                || processedHiSyncIds.add(connectedHiSyncId))) {
+                    Log.d(
+                            TAG,
+                            "disconnect: "
+                                    + connectedDevice
+                                    + " with hiSyncId: "
+                                    + Long.toHexString(connectedHiSyncId)
+                                    + " new device hiSyncId: "
+                                    + Long.toHexString(hiSyncId));
+                    disconnect(connectedDevice);
+                }
             }
         }
 
@@ -462,7 +472,7 @@ public class HearingAidService extends ConnectableProfile {
                 return false;
             }
 
-            LeAudioService leAudioService = getAdapterService().getLeAudioService().orElse(null);
+            LeAudioService leAudioService = getAdapterService().getProfileManager().getLeAudio().orElse(null);
             if (leAudioService != null) {
                 Log.i(TAG, "Make sure there is no broadcast active.");
                 leAudioService.setInactiveForBroadcast();
@@ -548,7 +558,7 @@ public class HearingAidService extends ConnectableProfile {
                 TAG,
                 ("Device available: device=" + device)
                         + (" capabilities=" + capabilities)
-                        + (" hiSyncId=" + hiSyncId));
+                        + (" hiSyncId=" + Long.toHexString(hiSyncId)));
         mDeviceCapabilitiesMap.put(device, capabilities);
         mDeviceHiSyncIdMap.put(device, hiSyncId);
     }
@@ -723,8 +733,9 @@ public class HearingAidService extends ConnectableProfile {
     }
 
     @Override
-    public void handleBondStateChanged(BluetoothDevice device, int fromState, int toState) {
-        mHandler.post(() -> bondStateChanged(device, toState));
+    public void handleBondStateChanged(
+            BluetoothDevice device, int fromState, int toState, int transport) {
+        mHandler.post(() -> bondStateChanged(device, toState, transport));
     }
 
     /**
@@ -736,16 +747,26 @@ public class HearingAidService extends ConnectableProfile {
      *     BluetoothDevice#BOND_BONDED}.
      */
     @VisibleForTesting
-    void bondStateChanged(BluetoothDevice device, int bondState) {
-        Log.d(TAG, "Bond state changed for device: " + device + " state: " + bondState);
+    void bondStateChanged(BluetoothDevice device, int bondState, int transport) {
+        Log.d(
+                TAG,
+                "Bond state changed for device: "
+                        + device
+                        + " state: "
+                        + bondState
+                        + " transport: "
+                        + transport);
         // Remove state machine if the bonding for a device is removed
-        if (bondState != BluetoothDevice.BOND_NONE) {
+        if (bondState != BluetoothDevice.BOND_NONE
+                || (Flags.manageBondsByTransport()
+                        && transport == BluetoothDevice.TRANSPORT_BREDR)) {
             return;
         }
-        mDeviceHiSyncIdMap.remove(device);
         synchronized (mStateMachines) {
             HearingAidStateMachine sm = mStateMachines.get(device);
             if (sm == null) {
+                mDeviceHiSyncIdMap.remove(device);
+                mDeviceCapabilitiesMap.remove(device);
                 return;
             }
             if (sm.getConnectionState() != STATE_DISCONNECTED) {
@@ -753,6 +774,8 @@ public class HearingAidService extends ConnectableProfile {
                 disconnect(device);
                 return;
             }
+            mDeviceHiSyncIdMap.remove(device);
+            mDeviceCapabilitiesMap.remove(device);
             removeStateMachine(device);
         }
     }
@@ -767,8 +790,8 @@ public class HearingAidService extends ConnectableProfile {
                 return;
             }
             Log.i(TAG, "removeStateMachine: removing state machine for device: " + device);
-            sm.doQuit();
             mStateMachines.remove(device);
+            sm.doQuit();
         }
     }
 
@@ -794,22 +817,13 @@ public class HearingAidService extends ConnectableProfile {
                             + toState);
             return;
         }
-        if (toState == STATE_CONNECTED) {
-            long myHiSyncId = getHiSyncId(device);
-            if (!mHiSyncIdConnectedMap.getOrDefault(myHiSyncId, false)) {
-                mHiSyncIdConnectedMap.put(myHiSyncId, true);
-            }
-        }
-        if (fromState == STATE_CONNECTED && getConnectedDevices().isEmpty()) {
-            long myHiSyncId = getHiSyncId(device);
-            mHiSyncIdConnectedMap.put(myHiSyncId, false);
-            // ActiveDeviceManager will call removeActiveDevice().
-        }
         // Check if the device is disconnected - if unbond, remove the state machine
         if (toState == STATE_DISCONNECTED) {
             int bondState = getAdapterService().getBondState(device);
             if (bondState == BluetoothDevice.BOND_NONE) {
                 Log.d(TAG, device + " is unbond. Remove state machine");
+                mDeviceHiSyncIdMap.remove(device);
+                mDeviceCapabilitiesMap.remove(device);
                 removeStateMachine(device);
             }
         }

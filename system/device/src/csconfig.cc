@@ -6,11 +6,11 @@
 #define LOG_TAG "bt_cs_config"
 #include "device/include/csconfig.h"
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <stack>
 #include "btcore/include/module.h"
 #include "osi/include/config.h"
 #include "osi/include/future.h"
-#include "osi/include/properties.h"
 
 using namespace bluetooth;
 void parsecsProcedureSettings(const config_t&);
@@ -163,9 +163,9 @@ void InitializecsProcedureSettings(void) {
         cs_procedure_settings.push_back(proc);
     }
 
-    char max_proc_count_str[PROPERTY_VALUE_MAX];
-    if (osi_property_get("persist.bluetooth.bcs.max_proc_count", max_proc_count_str, "")) {
-        uint16_t override_count = atoi(max_proc_count_str);
+    auto max_proc_count = bluetooth::os::GetSystemProperty("persist.bluetooth.bcs.max_proc_count");
+    if (max_proc_count && !max_proc_count->empty()) {
+        uint16_t override_count = atoi(max_proc_count->c_str());
         log::info("persist.bluetooth.bcs.max_proc_count overriding max_proc_count to {}",
                   override_count);
         for (size_t i = 0; i < cs_procedure_settings.size(); i++) {
@@ -462,12 +462,8 @@ bool get_cs_procedure_settings(int index,
 }
 
 void readConfigs() {
-  bool local_config = false;
-  char value[PROPERTY_VALUE_MAX];
-  if (osi_property_get("persist.vendor.service.bt.config.local", value, "false")) {
-      if (strncmp(value, "true", PROPERTY_VALUE_MAX) == 0)
-       local_config = true;
-  }
+  bool local_config =
+          bluetooth::os::GetSystemPropertyBool("persist.vendor.service.bt.config.local", false);
 
   if (local_config) {
     log::info("Attempting to load CS config from local config file.");

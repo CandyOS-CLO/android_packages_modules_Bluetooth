@@ -22,6 +22,7 @@
 
 #include "common/contextual_callback.h"
 #include "hci/address.h"
+#include "hci/hci_packets.h"
 #include "os/handler.h"
 
 namespace bluetooth {
@@ -51,14 +52,14 @@ public:
   void RegisterPendingIncomingConnection(Address address);
 
   // Report that an ACL connection has completed, and dispatch to the appropriate callback based on
-  // the internal state. Then, start the next operation. `succeeded` is whether the Connection
-  // Complete carried status SUCCESS; it decides how a deferred incoming accept for the same address
-  // is resolved (see HandleIncomingConnectionRequest).
+  // the internal state. Then, start the next operation. The status of the Connection Complete
+  // decides how a deferred incoming accept for the same address is resolved (see
+  // HandleIncomingConnectionRequest).
   virtual void ReportAclConnectionCompletion(
-          Address address, common::ContextualOnceCallback<void()> handle_outgoing_connection,
+          const ConnectionCompleteView& connection_complete,
+          common::ContextualOnceCallback<void()> handle_outgoing_connection,
           common::ContextualOnceCallback<void()> handle_incoming_connection,
-          common::ContextualOnceCallback<void(std::string)> handle_unknown_connection,
-          bool succeeded = true);
+          common::ContextualOnceCallback<void(const std::string&)> handle_unknown_connection);
 
   // Same as above, but for the outgoing ACL connection in particular (and no callbacks)
   void ReportOutgoingAclConnectionFailure();

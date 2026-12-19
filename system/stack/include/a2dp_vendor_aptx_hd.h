@@ -33,16 +33,16 @@
 class A2dpCodecConfigAptxHd : public A2dpCodecConfig {
 public:
   A2dpCodecConfigAptxHd(btav_a2dp_codec_priority_t codec_priority);
-  virtual ~A2dpCodecConfigAptxHd();
+  ~A2dpCodecConfigAptxHd() override;
 
-  bool init() override;
+  int getTrackBitRate() const override;
+  bool useRtpHeaderMarkerBit() const override;
+
+protected:
   tA2DP_STATUS setCodecConfig(const uint8_t* p_peer_codec_info, bool is_capability,
                               uint8_t* p_result_codec_config) override;
   bool setPeerCodecCapabilities(const uint8_t* p_peer_codec_capabilities) override;
-  int getTrackBitRate() const override;
-
-private:
-  bool useRtpHeaderMarkerBit() const override;
+  bool init() override;
   void debug_codec_dump(int fd) override;
 };
 

@@ -29,6 +29,7 @@ import static java.util.Objects.requireNonNull;
 import static java.util.Objects.requireNonNullElseGet;
 
 import android.annotation.NonNull;
+import android.annotation.RequiresApi;
 import android.annotation.RequiresPermission;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothDevice;
@@ -52,6 +53,7 @@ import android.media.VolumeInfo;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -64,7 +66,6 @@ import android.os.Bundle;
 
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
-import com.android.bluetooth.Utils;
 import com.android.bluetooth.tbs.TbsService;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
 import com.android.bluetooth.btservice.AdapterService;
@@ -79,6 +80,7 @@ import com.android.bluetooth.profile.ProfileService;
 import com.android.bluetooth.storage.BluetoothStorageManager;
 import com.android.bluetooth.telephony.BluetoothInCallService;
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.modules.utils.build.SdkLevel;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -184,6 +186,7 @@ public class HeadsetService extends ConnectableProfile {
     private final AudioManagerDeviceVolumeListener mAudioManagerDeviceVolumeListener;
     private static final int AUDIO_CONNECTION_DELAY_DEFAULT = 350;
     private boolean mDelayDsDaindicators = false;
+    @VisibleForTesting boolean mIsSingleVolumeDevice;
 
     @VisibleForTesting boolean mIsAptXSwbEnabled = false;
     @VisibleForTesting boolean mIsAptXSwbPmEnabled = false;
@@ -228,6 +231,15 @@ public class HeadsetService extends ConnectableProfile {
             ActiveDeviceManager activeDeviceManager,
             Looper looper) {
         super(BluetoothProfile.HEADSET, adapterService, storage);
+
+        // `mIsSingleVolumeDevice` needs to match `AudioSystem#isSingleVolume`
+        int resId = getResources().getIdentifier("config_single_volume", "bool", "android");
+        boolean forceSingleVolume = resId != 0 && getResources().getBoolean(resId);
+        boolean isTv =
+                getPackageManager()
+                        .hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        mIsSingleVolumeDevice = forceSingleVolume || isTv;
+
         var nativeCallback = new HeadsetNativeCallback(getAdapterService(), this);
         mNativeInterface =
                 requireNonNullElseGet(
@@ -262,11 +274,11 @@ public class HeadsetService extends ConnectableProfile {
         // Step 4: Initialize native interface
         mIsAptXSwbEnabled =
                 SystemProperties.getBoolean("bluetooth.hfp.codec_aptx_voice.enabled", false);
-        Log.i(TAG, "mIsAptXSwbEnabled: " + mIsAptXSwbEnabled);
+        Log.v(TAG, "mIsAptXSwbEnabled: " + mIsAptXSwbEnabled);
         mIsAptXSwbPmEnabled =
                 SystemProperties.getBoolean(
                         "bluetooth.hfp.swb.aptx.power_management.enabled", false);
-        Log.i(TAG, "mIsAptXSwbPmEnabled: " + mIsAptXSwbPmEnabled);
+        Log.v(TAG, "mIsAptXSwbPmEnabled: " + mIsAptXSwbPmEnabled);
         mMaxHeadsetConnections = getAdapterService().getMaxConnectedAudioDevices();
         // Add 1 to allow a pending device to be connecting or disconnecting
         mNativeInterface.init(mMaxHeadsetConnections + 1, isInbandRingingEnabled());
@@ -301,6 +313,7 @@ public class HeadsetService extends ConnectableProfile {
         registerReceiver(mHeadsetReceiver, filter, Context.RECEIVER_EXPORTED);
     }
 
+    @RequiresApi(Build.VERSION_CODES_FULL.BAKLAVA_1)
     private void initializeDeviceAbsoluteVolumeBehavior(BluetoothDevice device) {
         AudioManager audioManager = mSystemInterface.getAudioManager();
         AudioDeviceAttributes attributes =
@@ -308,10 +321,11 @@ public class HeadsetService extends ConnectableProfile {
                         AudioDeviceAttributes.ROLE_OUTPUT,
                         AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
                         device.getAddress());
+        int volStream =
+                isSingleVolumeDevice() ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_VOICE_CALL;
         VolumeInfo volumeInfo =
-                new VolumeInfo.Builder(AudioManager.STREAM_VOICE_CALL)
-                        .setMaxVolumeIndex(
-                                audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL))
+                new VolumeInfo.Builder(volStream)
+                        .setMaxVolumeIndex(audioManager.getStreamMaxVolume(volStream))
                         .setMinVolumeIndex(0)
                         .build();
         VolumeInfo volumeInfoAssistant =
@@ -327,6 +341,10 @@ public class HeadsetService extends ConnectableProfile {
                         Arrays.asList(volumeInfo, volumeInfoAssistant),
                         mHandler::post,
                         mAudioManagerDeviceVolumeListener);
+    }
+
+    private boolean isSingleVolumeDevice() {
+        return Flags.absoluteVolumeSingleVolumeDevice() && mIsSingleVolumeDevice;
     }
 
     public static boolean isEnabled() {
@@ -459,7 +477,7 @@ public class HeadsetService extends ConnectableProfile {
     }
 
     void onDeviceStateChanged(HeadsetDeviceState deviceState) {
-        final var tbsService = getAdapterService().getTbsService();
+        final var tbsService = getAdapterService().getProfileManager().getTbs();
         if (!tbsService.isEmpty()) {
             tbsService.get().updateBearerSignalStrength(2 /*deviceState.mSignal*/);
         }
@@ -470,14 +488,14 @@ public class HeadsetService extends ConnectableProfile {
     }
 
     void updateBearerTechnology(int bearertech) {
-        final var tbsService = getAdapterService().getTbsService();
+        final var tbsService = getAdapterService().getProfileManager().getTbs();
         if (!tbsService.isEmpty()) {
             tbsService.get().updateBearerTechnology(bearertech);
         }
     }
 
     void updateBearerName(String bearerName) {
-        final var tbsService = getAdapterService().getTbsService();
+        final var tbsService = getAdapterService().getProfileManager().getTbs();
         if (!tbsService.isEmpty()) {
             tbsService.get().updateBearerName(bearerName);
         }
@@ -554,15 +572,23 @@ public class HeadsetService extends ConnectableProfile {
                             if (android.media.audio.Flags.unifyAbsoluteVolumeManagement()) {
                                 break;
                             }
-                            Log.i(TAG, "received action volume changed");
+
                             int streamType =
                                     intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
                             int volStream = AudioManager.STREAM_BLUETOOTH_SCO;
                             if (android.media.audio.Flags.deprecateStreamBtSco()) {
                                 volStream = AudioManager.STREAM_VOICE_CALL;
                             }
+                            if (isSingleVolumeDevice()) {
+                                volStream = AudioManager.STREAM_MUSIC;
+                            }
+                            Log.i(
+                                    TAG,
+                                    "received action volume changed streamType:"
+                                            + streamType
+                                            + " volStream: "
+                                            + volStream);
                             if (streamType == volStream) {
-                                Log.i(TAG, "sending message to HSSM");
                                 doForEachConnectedStateMachine(
                                         stateMachine ->
                                                 stateMachine.sendMessage(
@@ -586,7 +612,8 @@ public class HeadsetService extends ConnectableProfile {
                                             BluetoothDevice.REQUEST_TYPE_PHONEBOOK_ACCESS);
                             BluetoothDevice device =
                                     intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                            logD(
+                            Log.v(
+                                    TAG,
                                     "Received BluetoothDevice.ACTION_CONNECTION_ACCESS_REPLY,"
                                             + " device="
                                             + device
@@ -607,7 +634,7 @@ public class HeadsetService extends ConnectableProfile {
                         }
                         case ACTION_BATTERY_STATE_CHANGED -> {
                             Log.i(TAG, "Received ACTION_BATTERY_STATE_CHANGED");
-                            if (Utils.isHfpPtsTestMode()) {
+                            if (Util.isHfpPtsTestMode()) {
                                int cindBatteryLevel = intent.getIntExtra(EXTRA_BATTERY_STATE, 0);
                                mSystemInterface.getHeadsetPhoneState().setCindBatteryCharge(
                                                                             cindBatteryLevel);
@@ -615,7 +642,7 @@ public class HeadsetService extends ConnectableProfile {
                         }
                         case ACTION_ROAMING_STATE_CHANGED -> {
                             Log.i(TAG, " Received ACtion_Roaming_STATE_CHANGED ");
-                            if (Utils.isHfpPtsTestMode()) {
+                            if (Util.isHfpPtsTestMode()) {
                                doForEachConnectedStateMachine(
                                         stateMachine -> stateMachine.sendMessage(
                                         HeadsetStateMachine.UPDATE_ROAMING_STATE, intent));
@@ -627,13 +654,22 @@ public class HeadsetService extends ConnectableProfile {
             };
 
     @Override
-    public void handleBondStateChanged(BluetoothDevice device, int fromState, int toState) {
-        mHandler.post(() -> bondStateChanged(device, toState));
+    public void handleBondStateChanged(
+            BluetoothDevice device, int fromState, int toState, int transport) {
+        mHandler.post(() -> bondStateChanged(device, toState, transport));
     }
 
-    private void bondStateChanged(BluetoothDevice device, int state) {
-        logD("Bond state changed for device: " + device + " state: " + state);
-        if (state != BluetoothDevice.BOND_NONE) {
+    private void bondStateChanged(BluetoothDevice device, int state, int transport) {
+        Log.d(
+                TAG,
+                "Bond state changed for device: "
+                        + device
+                        + " state: "
+                        + state
+                        + " transport: "
+                        + transport);
+        if (state != BluetoothDevice.BOND_NONE
+                || (Flags.manageBondsByTransport() && transport == BluetoothDevice.TRANSPORT_LE)) {
             return;
         }
         synchronized (mStateMachines) {
@@ -672,7 +708,7 @@ public class HeadsetService extends ConnectableProfile {
 
         boolean isCsipSupported = Util.arrayContains(getAdapterService().getRemoteUuids(device),
                                                       BluetoothUuid.COORDINATED_SET);
-        final var csipClient = getAdapterService().getCsipSetCoordinatorService();
+        final var csipClient = getAdapterService().getProfileManager().getCsipSetCoordinator();
         int CsipGroupSize = 1;
         int groupId = -1;
         if (isCsipSupported && !csipClient.isEmpty()) {
@@ -683,9 +719,9 @@ public class HeadsetService extends ConnectableProfile {
         Log.w(TAG, "Group size of device " + device + " with group id: " + groupId +
                 " has group size = " + CsipGroupSize);
 
-        if (Utils.isDualModeAudioEnabled()) {
+        if (Util.isDualModeAudioEnabled()) {
             if (isCsipSupported && CsipGroupSize > 0) {
-                final var mLeAudio = getAdapterService().getLeAudioService();
+                final var mLeAudio = getAdapterService().getProfileManager().getLeAudio();
                 if (!mLeAudio.isEmpty()) {
                     int connPolicy = mLeAudio.get().getConnectionPolicy(device);
                     if (connPolicy != BluetoothProfile.CONNECTION_POLICY_FORBIDDEN) {
@@ -1091,6 +1127,16 @@ public class HeadsetService extends ConnectableProfile {
         return true;
     }
 
+    public void silenceRinger() {
+        synchronized (mStateMachines) {
+            for (HeadsetStateMachine stateMachine : mStateMachines.values()) {
+                if (stateMachine.hasIncomingCall()) {
+                    stateMachine.silenceRinger();
+                }
+            }
+        }
+    }
+
     boolean isAudioOn() {
         return getNonIdleAudioDevices().size() > 0;
     }
@@ -1237,7 +1283,7 @@ public class HeadsetService extends ConnectableProfile {
             mActiveDevice = null;
             mNativeInterface.setActiveDevice(null);
             broadcastActiveDevice(null);
-            if (mSystemInterface.isScoManagedByAudioEnabled()) {
+            if (mSystemInterface.isScoManagedByAudioEnabled() && SdkLevel.isAtLeastC()) {
                 mSystemInterface
                         .getAudioManager()
                         .handleBluetoothActiveDeviceChanged(
@@ -1309,7 +1355,8 @@ public class HeadsetService extends ConnectableProfile {
             final AtomicBoolean deferAtomic = new AtomicBoolean(false);
             if (mSystemInterface.isInCall() || mSystemInterface.isRinging()) {
                 getAdapterService()
-                        .getLeAudioService()
+                        .getProfileManager()
+                        .getLeAudio()
                         .filter(leAudio -> !leAudio.getConnectedDevices().isEmpty())
                         .ifPresent(
                                 leAudio -> {
@@ -1326,7 +1373,7 @@ public class HeadsetService extends ConnectableProfile {
                 initializeDeviceAbsoluteVolumeBehavior(mActiveDevice);
             }
 
-            if (mSystemInterface.isScoManagedByAudioEnabled()) {
+            if (mSystemInterface.isScoManagedByAudioEnabled() && SdkLevel.isAtLeastC()) {
                 // tell Audio Framework that active device changed
                 mSystemInterface
                         .getAudioManager()
@@ -1461,7 +1508,7 @@ public class HeadsetService extends ConnectableProfile {
                 Log.w(TAG, "connectAudio: profile not connected");
                 return BluetoothStatusCodes.ERROR_PROFILE_NOT_CONNECTED;
             }
-            if (Utils.isDualModeAudioEnabled()) {
+            if (Util.isDualModeAudioEnabled()) {
                 Bundle preferredAudioProfiles =
                    getAdapterService().getPreferredAudioProfiles(device);
                 if (preferredAudioProfiles != null && !preferredAudioProfiles.isEmpty()
@@ -1473,7 +1520,7 @@ public class HeadsetService extends ConnectableProfile {
                 }
             }
             if (stateMachine.getAudioState() != BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
-                logD("connectAudio: audio is not idle for device " + device);
+                Log.d(TAG, "connectAudio: audio is not idle for device " + device);
                 /*
                  * add for case that device disconnecting audio has been set active again,
                  * then send CONNECT_AUDIO if not contained in queue and should persist audio
@@ -1555,7 +1602,7 @@ public class HeadsetService extends ConnectableProfile {
                 }
             }
         }
-        logD("disconnectAudio() no active audio connection");
+        Log.d(TAG, "disconnectAudio() no active audio connection");
         return disconnectResult;
     }
 
@@ -1790,7 +1837,7 @@ public class HeadsetService extends ConnectableProfile {
             }
 
             // The phone state still in idle, cache LE-A active device for fallback SHO.
-            final var leAudioService = getAdapterService().getLeAudioService();
+            final var leAudioService = getAdapterService().getProfileManager().getLeAudio();
             if (!leAudioService.isEmpty()  && !leAudioService.get().getConnectedDevices().isEmpty()) {
                 Log.i(TAG, "Make sure no le audio device active for HFP dialOutgoingCall.");
                 leAudioService.get().setInactiveForHfpHandover(mActiveDevice);
@@ -1947,7 +1994,7 @@ public class HeadsetService extends ConnectableProfile {
                 return false;
             }
 
-            final var leAudioService = getAdapterService().getLeAudioService();
+            final var leAudioService = getAdapterService().getProfileManager().getLeAudio();
             boolean isActiveLeAudioDeviceFound = false;
             if (!leAudioService.isEmpty()
                          && !leAudioService.get().getConnectedDevices().isEmpty()) {
@@ -2054,9 +2101,8 @@ public class HeadsetService extends ConnectableProfile {
                 }
                 mVoiceRecognitionStarted = false;
             }
-            if (!mSystemInterface.deactivateVoiceRecognition(fromDevice)) {
-                Log.w(TAG, "stopVoiceRecognitionByHeadset: failed request from " + fromDevice);
-                return false;
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+                mSystemInterface.deactivateVoiceRecognition(fromDevice);
             }
             enableSwbCodec(HeadsetHalConstants.BTHF_SWB_CODEC_VENDOR_APTX, false, fromDevice);
             logScoSessionMetric(
@@ -2185,7 +2231,7 @@ public class HeadsetService extends ConnectableProfile {
                 Log.i(TAG, "Before A2dp suspension");
                 mSystemInterface.getAudioManager().setA2dpSuspended(true);
                 Log.i(TAG, "After A2dp suspension");
-                if (Utils.isDualModeAudioEnabled()) {
+                if (Util.isDualModeAudioEnabled()) {
                    Bundle preferredAudioProfiles =
                         getAdapterService().getPreferredAudioProfiles(mActiveDevice);
                    if (preferredAudioProfiles != null && !preferredAudioProfiles.isEmpty()
@@ -2347,7 +2393,8 @@ public class HeadsetService extends ConnectableProfile {
 
     private boolean isHeadsetClientConnected() {
         return getAdapterService()
-                .getHeadsetClientService()
+                .getProfileManager()
+                .getHeadsetClient()
                 .map(headsetClient -> !headsetClient.getConnectedDevices().isEmpty())
                 .orElse(false);
     }
@@ -2558,11 +2605,7 @@ public class HeadsetService extends ConnectableProfile {
      */
     public void onAudioStateChangedFromStateMachine(
             BluetoothDevice device, int fromState, int toState) {
-        class Wrapper {
-            boolean isCallIdleAndScoNotManagedbyHal;
-        }
-        var wrapper = new Wrapper();
-        wrapper.isCallIdleAndScoNotManagedbyHal = false;
+        getAdapterService().onScoAudioStateChanged(device, fromState, toState);
         synchronized (mStateMachines) {
             if (toState == BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
                 if (fromState != BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
@@ -2608,7 +2651,7 @@ public class HeadsetService extends ConnectableProfile {
                 // Do it here because some controllers cannot handle SCO and CIS
                 // co-existence see {@link LeAudioService#setInactiveForHfpHandover}
 
-                final var leAudio = getAdapterService().getLeAudioService();
+                final var leAudio = getAdapterService().getProfileManager().getLeAudio();
                 boolean isLeAudioConnectedDeviceNotActive =
                         leAudio.isPresent()
                                 && !leAudio.get().getConnectedDevices().isEmpty()
@@ -2620,43 +2663,15 @@ public class HeadsetService extends ConnectableProfile {
                         && isLeAudioConnectedDeviceNotActive) {
                     leAudio.get().setActiveAfterHfpHandover();
                 }
-
-                wrapper.isCallIdleAndScoNotManagedbyHal =
-                       (mSystemInterface.isCallIdle() && !mSystemInterface.isScoManagedByAudioEnabled());
-            }
-            BluetoothAgClientService mBluetoothAgClientService = 
-                           BluetoothAgClientService.getBluetoothAgClientService();
-            if (mBluetoothAgClientService != null) {
-               Log.d(TAG," onAudioStateChangedFromStateMachine: FromState:" + fromState + "tostate:" + toState);
-               mBluetoothAgClientService.UpdateProfileAudioConnectionStatus(
-                          device, BluetoothProfile.HEADSET, fromState, toState);
             }
         }
-
-        Log.i(TAG, "isCallIdleAndScoNotManagedbyHal: " + wrapper.isCallIdleAndScoNotManagedbyHal);
+        BluetoothAgClientService agClientService =
+                BluetoothAgClientService.getBluetoothAgClientService();
+        if (agClientService != null) {
+            agClientService.UpdateProfileAudioConnectionStatus(
+                    device, BluetoothProfile.HEADSET, fromState, toState);
+        }
         if (toState == BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
-            mStateMachinesThreadHandler.post(() -> {
-                // Unsuspend A2DP when SCO connection is gone and call state is idle
-                if (!Flags.hfpAvoidDeadlock()) {
-                    if (wrapper.isCallIdleAndScoNotManagedbyHal) {
-                        Log.i(TAG, "Resume A2DP when SCO is gone and call state is idle");
-                        mSystemInterface.getAudioManager().setA2dpSuspended(false);
-                        mSystemInterface.getAudioManager().setLeAudioSuspended(false);
-                    }
-                }
-
-            });
-        } else if (toState == BluetoothHeadset.STATE_AUDIO_CONNECTED && 
-                        fromState == BluetoothHeadset.STATE_AUDIO_CONNECTING) {
-            BluetoothAgClientService mBluetoothAgClientService = 
-                              BluetoothAgClientService.getBluetoothAgClientService();
-            if (mBluetoothAgClientService != null) {
-               Log.d(TAG," onAudioStateChangedFromStateMachine: FromState:" + fromState + "tostate:" + toState);
-               mBluetoothAgClientService.UpdateProfileAudioConnectionStatus(
-                           device, BluetoothProfile.HEADSET, fromState, toState);
-            }
-         }
-        if (Flags.hfpAvoidDeadlock() && toState == BluetoothHeadset.STATE_AUDIO_DISCONNECTED) {
             // Resume A2DP when call ended and SCO is not connected
             if (mSystemInterface.isCallIdle() && !mSystemInterface.isScoManagedByAudioEnabled()) {
                 mSystemInterface.getAudioManager().setA2dpSuspended(false);
@@ -2681,12 +2696,12 @@ public class HeadsetService extends ConnectableProfile {
     }
 
     private void broadcastActiveDevice(BluetoothDevice device) {
-        logD("broadcastActiveDevice: " + device);
+        Log.d(TAG, "broadcastActiveDevice: " + device);
 
         getAdapterService().handleActiveDeviceChange(getProfileId(), device);
 
         if (isVoipLeaWarEnabled()) {
-            logD("broadcastActiveDevice: don't broadcast active device here for VoIP war");
+            Log.d(TAG, "broadcastActiveDevice: don't broadcast active device here for VoIP war");
             return;
         }
 
@@ -2704,20 +2719,29 @@ public class HeadsetService extends ConnectableProfile {
         sendBroadcast(intent, BLUETOOTH_CONNECT, Util.getTempBroadcastBundle());
     }
 
+    @RequiresApi(Build.VERSION_CODES_FULL.BAKLAVA_1)
     class AudioManagerDeviceVolumeListener
             implements AudioDeviceVolumeManager.OnAudioDeviceVolumeChangedListener {
 
         @Override
         public void onAudioDeviceVolumeChanged(
                 @NonNull AudioDeviceAttributes device, @NonNull VolumeInfo vol) {
-            Log.i(TAG, "In onAudioDeviceVolumeChanged");
             int streamType = vol.getStreamType();
             int vcVolStream = AudioManager.STREAM_BLUETOOTH_SCO;
             if (android.media.audio.Flags.deprecateStreamBtSco()) {
                 vcVolStream = AudioManager.STREAM_VOICE_CALL;
             }
+            if (isSingleVolumeDevice()) {
+                vcVolStream = AudioManager.STREAM_MUSIC;
+            }
+            Log.i(
+                    TAG,
+                    "In onAudioDeviceVolumeChanged streamType: "
+                            + streamType
+                            + " volumeType: "
+                            + vcVolStream);
             if (streamType != vcVolStream && streamType != AudioManager.STREAM_ASSISTANT) {
-                Log.d(
+                Log.v(
                         TAG,
                         "onAudioDeviceVolumeChanged: skip for stream type "
                                 + streamType
@@ -2727,7 +2751,6 @@ public class HeadsetService extends ConnectableProfile {
                                 + vcVolStream);
                 return;
             }
-            Log.i(TAG, "sending message to HSSM");
             doForEachConnectedStateMachine(
                     stateMachine ->
                             stateMachine.sendMessage(
@@ -2899,7 +2922,11 @@ public class HeadsetService extends ConnectableProfile {
             return false;
         }
         if (!mSystemInterface.isScoManagedByAudioEnabled()) {
-            return false;
+            /* When isScoManagedByAudioEnabled() is disabled, HeadsetService is not handling
+             * AudioManager add/remove events. However, we should return true here, because
+             * the change was successful.
+             */
+            return true;
         }
         synchronized (mStateMachines) {
             /* Don't expose already exposed active device */
@@ -3008,7 +3035,7 @@ public class HeadsetService extends ConnectableProfile {
      */
     public boolean okToAcceptConnection(BluetoothDevice device, boolean isOutgoingRequest) {
         // Check if this is an incoming connection in Quiet mode.
-        if (getAdapterService().isQuietModeEnabled()) {
+        if (!Flags.limitQuietModeToAutoconnect() && getAdapterService().isQuietModeEnabled()) {
             Log.w(TAG, "okToAcceptConnection: return false as quiet mode enabled");
             return false;
         }
@@ -3021,7 +3048,7 @@ public class HeadsetService extends ConnectableProfile {
             var matched = getAdapterService().interopMatchDevice(feature, device);
             Log.d(TAG, "INTEROP_DISABLE_PROFILE_FALLBACK: matched=" + matched);
             if (!isOutgoingRequest && !matched) {
-                final var a2dp = getAdapterService().getA2dpService();
+                final var a2dp = getAdapterService().getProfileManager().getA2dp();
                 if (a2dp.isPresent() && a2dp.get().okToConnect(device, true)) {
                     Log.d(
                             TAG,
@@ -3197,25 +3224,32 @@ public class HeadsetService extends ConnectableProfile {
 
     /** Enable SWB Codec. */
     void enableSwbCodec(int swbCodec, boolean enable, BluetoothDevice device) {
-        logD("enableSwbCodec: swbCodec: " + swbCodec + " enable: " + enable + " device: " + device);
+        Log.v(
+                TAG,
+                "enableSwbCodec: swbCodec: "
+                        + swbCodec
+                        + " enable: "
+                        + enable
+                        + " device: "
+                        + device);
         boolean result = mNativeInterface.enableSwb(swbCodec, enable, device);
-        logD("enableSwbCodec result: " + result);
+        Log.v(TAG, "enableSwbCodec result: " + result);
     }
 
     /** Check whether AptX SWB Codec is enabled. */
     boolean isAptXSwbEnabled() {
-        logD("mIsAptXSwbEnabled: " + mIsAptXSwbEnabled);
+        Log.v(TAG, "mIsAptXSwbEnabled: " + mIsAptXSwbEnabled);
         return mIsAptXSwbEnabled;
     }
 
     /** Check whether AptX SWB Codec Power Management is enabled. */
     boolean isAptXSwbPmEnabled() {
-        logD("isAptXSwbPmEnabled: " + mIsAptXSwbPmEnabled);
+        Log.v(TAG, "isAptXSwbPmEnabled: " + mIsAptXSwbPmEnabled);
         return mIsAptXSwbPmEnabled;
     }
 
     void processPendingCallStates() {
-       logD("processPendingCallStates: ");
+       Log.d(TAG, "processPendingCallStates: ");
        if (mDelayDsDaindicators) {
           Iterator<HeadsetCallState> it = mDsDaDelayedCallStates.iterator();
           if (it != null) {
@@ -3233,7 +3267,7 @@ public class HeadsetService extends ConnectableProfile {
     }
 
     void clearPendingCallStates() {
-       logD("clearPendingCallStates: ");
+       Log.d(TAG, "clearPendingCallStates: ");
        while (mDsDaDelayedCallStates.isEmpty() != true)
        {
          mDsDaDelayedCallStates.poll();
@@ -3261,14 +3295,19 @@ public class HeadsetService extends ConnectableProfile {
                 Log.i(TAG, "Active device doesn't match current device, defer SCO start");
                 mPendingScoConnectionDevice = device;
             } else {
-                Log.i(TAG, "processAtBcc for device " + device);
-                mSystemInterface.requestBluetoothAudio(device);
+                Log.i(
+                        TAG,
+                        "processAtBcc for device "
+                                + device
+                                + ", virtualCallStarted="
+                                + mVirtualCallStarted
+                                + ", voiceRecognitionStarted="
+                                + mVoiceRecognitionStarted);
+                if (!mVirtualCallStarted && !mVoiceRecognitionStarted) {
+                    mSystemInterface.requestBluetoothAudio(device);
+                }
             }
         }
-    }
-
-    private static void logD(String message) {
-        Log.d(TAG, message);
     }
 
     public static void logScoSessionMetric(BluetoothDevice device, int state, int uuid) {

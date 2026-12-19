@@ -42,8 +42,9 @@
 #include "stack/include/btm_api_types.h"
 
 #ifdef __ANDROID__
+#include <bluetooth/sysprop.h>
+
 #include "bta_le_audio_api.h"
-#include "os/system_properties.h"
 #endif
 
 #include <bluetooth/metrics/os_metrics.h>
@@ -53,7 +54,6 @@
 #include "internal_include/bt_target.h"
 #include "main/shim/helpers.h"
 #include "osi/include/compat.h"
-#include "osi/include/properties.h"
 #include "stack/include/acl_api.h"
 #include "stack/include/btm_client_interface.h"
 #include "stack/include/port_api.h"
@@ -69,6 +69,10 @@ void remote_supported_codecs(uint16_t peer_codecs);
 /*****************************************************************************
  *  Constants
  ****************************************************************************/
+
+/* System Property to indicate if the dual mode audio feature is enabled */
+static const std::string kIsDualModeAudioEnabledProperty =
+        "persist.bluetooth.enable_dual_mode_audio";
 
 /* Ring timeout */
 #define BTA_AG_RING_TIMEOUT_MS (5 * 1000) /* 5 seconds */
@@ -1227,14 +1231,14 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
       }
 
       if (p_scb->peer_version < HFP_VERSION_1_7 &&
-          !osi_property_get_bool("vendor.bt.pts.certification", false)) {
+          !bluetooth::os::GetSystemPropertyBool("vendor.bt.pts.certification", false)) {
         if (!(p_scb->peer_version == HFP_HSP_VERSION_UNKNOWN &&
               (p_scb->peer_features & BTA_AG_PEER_FEAT_HF_IND))) {
           p_scb->masked_features &= HFP_1_6_FEAT_MASK;
         }
       }
 
-     if (osi_property_get_bool("vendor.bt.pts.disable_3way_calling", false)) {
+     if (bluetooth::os::GetSystemPropertyBool("vendor.bt.pts.disable_3way_calling", false)) {
         log::verbose("disabling 3-way calling");
         p_scb->masked_features &= ~(BTA_AG_FEAT_3WAY);
       }
@@ -1458,6 +1462,10 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
         codec_sent = p_scb->sco_codec;
       }
 
+      if (codec_type != codec_sent) {
+        bluetooth::metrics::LogMetricHfpCodecNegotiationMismatch(p_scb->peer_addr);
+      }
+
       bta_ag_sco_codec_nego(p_scb, codec_type == codec_sent);
 
       /* send final codec info to callback */
@@ -1465,7 +1473,7 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
       break;
     }
     case BTA_AG_LOCAL_EVT_BCC: {
-      if (!osi_property_get_bool("vendor.bt.pts.certification", false) &&
+      if (!bluetooth::os::GetSystemPropertyBool("vendor.bt.pts.certification", false) &&
           !bta_ag_is_call_present(&p_scb->peer_addr)) {
         log::warn(
             "NOT opening SCO for EVT {} as {} does not have call, call setup",
@@ -1495,8 +1503,14 @@ void bta_ag_at_hfp_cback(tBTA_AG_SCB* p_scb, uint16_t cmd, uint8_t arg_type, cha
 
       if (bta_ag_is_sco_managed_by_audio()) {
         log::info("Received BCC, informing audio framework to open SCO");
-        event = BTA_AG_AT_BCC_EVT;
         bta_ag_send_ok(p_scb);
+        if (com_android_bluetooth_flags_hfp_codec_negotiation_collision_fix() &&
+            bta_ag_cb.sco.state == BTA_AG_SCO_CODEC_ST && bta_ag_cb.sco.p_curr_scb == p_scb) {
+          log::info("Already in CODEC_ST, resending codec negotiation command");
+          bta_ag_codec_negotiate(p_scb);
+        } else {
+          event = BTA_AG_AT_BCC_EVT;
+        }
         break;
       }
 
@@ -1651,11 +1665,9 @@ static void bta_ag_hsp_result(tBTA_AG_SCB* p_scb, const tBTA_AG_API_RESULT& resu
     case BTA_AG_END_CALL_RES:
       alarm_cancel(p_scb->ring_timer);
 
-      /* close sco (also when codec negotiation is in progress) */
-      if ((bta_ag_sco_is_open(p_scb) ||
-           bta_ag_sco_is_opening(p_scb) ||
-           (com_android_bluetooth_flags_call_end_codec_negotiation() &&
-            bta_ag_sco_is_codec_negotiating(p_scb))) &&
+      /* close sco */
+      if ((bta_ag_sco_is_open(p_scb) || bta_ag_sco_is_opening(p_scb) ||
+           bta_ag_sco_is_codec_negotiating(p_scb)) &&
           !(p_scb->features & BTA_AG_FEAT_NOSCO)) {
         bta_ag_sco_close(p_scb, tBTA_AG_DATA::kEmpty);
       } else {
@@ -1895,16 +1907,13 @@ static void bta_ag_hfp_result(tBTA_AG_SCB* p_scb, const tBTA_AG_API_RESULT& resu
     case BTA_AG_END_CALL_RES:
       alarm_cancel(p_scb->ring_timer);
 
-      /* if sco open/opening or codec negotiating, close sco then send indicator values */
-      if ((bta_ag_sco_is_open(p_scb) ||
-           bta_ag_sco_is_opening(p_scb) ||
-           (com_android_bluetooth_flags_call_end_codec_negotiation() &&
-            bta_ag_sco_is_codec_negotiating(p_scb))) &&
+      /* if sco open, close sco then send indicator values */
+      if (!bta_ag_is_sco_managed_by_audio() &&
+          (bta_ag_sco_is_open(p_scb) || bta_ag_sco_is_opening(p_scb) ||
+           bta_ag_sco_is_codec_negotiating(p_scb)) &&
           !(p_scb->features & BTA_AG_FEAT_NOSCO)) {
         p_scb->post_sco = BTA_AG_POST_SCO_CALL_END;
-        if (!bta_ag_is_sco_managed_by_audio()) {
-          bta_ag_sco_close(p_scb, tBTA_AG_DATA::kEmpty);
-        }
+        bta_ag_sco_close(p_scb, tBTA_AG_DATA::kEmpty);
       } else if (p_scb->post_sco == BTA_AG_POST_SCO_CALL_END_INCALL) {
         /* sco closing for outgoing call because of incoming call */
         /* Send only callsetup end indicator after sco close */
@@ -2144,7 +2153,7 @@ bool bta_ag_check_is_leaudio_in_idle() {
  *
  ******************************************************************************/
 bool bta_ag_is_sco_open_allowed([[maybe_unused]] tBTA_AG_SCB* p_scb,
-                                [[maybe_unused]] const std::string event) {
+                                [[maybe_unused]] const std::string& event) {
 #ifdef __ANDROID__
   /* Do not open SCO if
     1. the dual mode audio system property is enabled,
@@ -2152,7 +2161,7 @@ bool bta_ag_is_sco_open_allowed([[maybe_unused]] tBTA_AG_SCB* p_scb,
     3. LE Audio is preferred for DUPLEX,
     4. If it's a CS Call not VoIP one */
 
-  if (bluetooth::os::GetSystemPropertyBool(bluetooth::os::kIsDualModeAudioEnabledProperty, false)) {
+  if (bluetooth::os::GetSystemPropertyBool(kIsDualModeAudioEnabledProperty, false)) {
     bool is_duplex_pref_leaudio =
             LeAudioClient::IsLeAudioClientRunning()
                     ? LeAudioClient::Get()->isDuplexPreferenceLeAudio(p_scb->peer_addr)
@@ -2235,7 +2244,7 @@ void bta_ag_send_qcs(tBTA_AG_SCB* p_scb) {
   }
 
   log::verbose("send +QCS codec is {}", bta_ag_uuid_codec_text(codec_uuid));
-  bta_ag_send_result(p_scb, BTA_AG_LOCAL_RES_QCS, NULL, static_cast<int16_t>(codec_uuid));
+  bta_ag_send_result(p_scb, BTA_AG_LOCAL_RES_QCS, nullptr, static_cast<int16_t>(codec_uuid));
 }
 
 /*******************************************************************************

@@ -29,6 +29,7 @@
 
 #include "bt_utils.h"
 
+#include <bluetooth/sysprop.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -45,7 +46,6 @@
 
 #include "btcore/include/module.h"
 #include "osi/include/compat.h"
-#include "osi/include/properties.h"
 
 /*******************************************************************************
  *  Type definitions for callback functions
@@ -89,13 +89,10 @@ EXPORT_SYMBOL extern const module_t bt_utils_module = {.name = BT_UTILS_MODULE,
  *
  ******************************************************************************/
 static void check_do_scheduling_group(void) {
-  char buf[PROPERTY_VALUE_MAX];
-  int len = osi_property_get("debug.sys.noschedgroups", buf, "");
-  if (len > 0) {
-    int temp;
-    if (sscanf(buf, "%d", &temp) == 1) {
-      g_DoSchedulingGroup[g_TaskIdx] = temp == 0;
-    }
+  auto noschedgroups = bluetooth::os::GetSystemProperty("debug.sys.noschedgroups");
+  int temp;
+  if (noschedgroups && sscanf(noschedgroups->c_str(), "%d", &temp) == 1) {
+    g_DoSchedulingGroup[g_TaskIdx] = temp == 0;
   }
 }
 #endif

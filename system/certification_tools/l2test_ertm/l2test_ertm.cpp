@@ -210,17 +210,17 @@ static int WaitForCompletion(int Cmd, int Timeout);
 //--------------------l2test----------------------------------------------------
 btl2cap_interface_t* get_l2cap_interface(void);
 
-static void l2test_l2c_error_ind_cb(uint16_t lcid, uint16_t result) { return; }
+static void l2test_l2c_error_ind_cb(uint16_t lcid, tL2CAP_CONN result) { return; }
 
 static void l2test_l2c_connect_ind_cb(const RawAddress& bd_addr, uint16_t lcid,
                                       uint16_t psm, uint8_t id) {
   if ((L2CAP_FCR_ERTM_MODE == g_Fcr_Mode) ||
       (L2CAP_FCR_STREAM_MODE == g_Fcr_Mode)) {
-    sL2capInterface->ErtmConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK,
-                                    (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK, &t_ertm_info);
+    sL2capInterface->ErtmConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::OK,
+                                    (uint16_t)tL2CAP_CONN::OK, &t_ertm_info);
   } else {
-    sL2capInterface->ConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK,
-                                (uint16_t)tL2CAP_CONN::L2CAP_CONN_OK);
+    sL2capInterface->ConnectRsp(bd_addr, id, lcid, (uint16_t)tL2CAP_CONN::OK,
+                                (uint16_t)tL2CAP_CONN::OK);
   }
   {
     tL2CAP_CFG_INFO cfg;
@@ -237,7 +237,7 @@ static void l2test_l2c_connect_ind_cb(const RawAddress& bd_addr, uint16_t lcid,
 }
 
 static void l2test_l2c_connect_cfm_cb(uint16_t lcid, tL2CAP_CONN result) {
-  if (result ==  tL2CAP_CONN::L2CAP_CONN_OK) {
+  if (result ==  tL2CAP_CONN::OK) {
     L2cap_conn_state = L2CAP_CONN_SETUP;
     tL2CAP_CFG_INFO cfg;
     memcpy(&cfg, &tl2cap_cfg_info, sizeof(tl2cap_cfg_info));
@@ -290,7 +290,7 @@ static void l2test_l2c_disconnect_ind_cb(uint16_t lcid, bool ack_needed) {
   g_ConnectionState = DISCONNECTING;
   g_lcid = 0;
 }
-static void l2test_l2c_disconnect_cfm_cb(uint16_t lcid, uint16_t result) {
+static void l2test_l2c_disconnect_cfm_cb(uint16_t lcid, tL2CAP_CONN result) {
   g_ConnectionState = DISCONNECT;
   g_lcid = 0;
 }
@@ -594,25 +594,13 @@ static void acl_state_changed(bt_status_t status, AclLinkSpec& link_spec,
                               uint16_t acl_handle) {}
 
 static bt_callbacks_t bt_callbacks = {
-    sizeof(bt_callbacks_t),
-    adapter_state_changed,
-    adapter_properties_changed, /*adapter_properties_cb */
-    NULL,                       /* remote_device_properties_cb */
-    NULL,                       /* device_found_cb */
-    discovery_state_changed,    /* discovery_state_changed_cb */
-    NULL,                       /* pin_request_cb  */
-    ssp_request_cb,             /* ssp_request_cb  */
-    bond_state_changed_cb,      /*bond_state_changed_cb */
-    NULL,                       /* address_consolidate_cb */
-    NULL,
-    acl_state_changed, /* acl_state_changed_cb */
-    NULL,              /* thread_evt_cb */
-    NULL,              /*energy_info_cb */
-    NULL,              /* link_quality_report_cb */
-    NULL,              /* generate_local_oob_data_cb */
-    NULL,              /* switch_buffer_size_cb */
-    NULL,              /* switch_codec_cb */
-    NULL};
+    .size = sizeof(bt_callbacks_t),
+    .adapter_properties_cb = adapter_properties_changed,
+    .discovery_state_changed_cb = discovery_state_changed,
+    .ssp_request_cb = ssp_request_cb,
+    .bond_state_changed_cb = bond_state_changed_cb,
+    .acl_state_changed_cb = acl_state_changed,
+};
 
 static int acquire_wake_lock(const char* lock_name) {
   return BT_STATUS_SUCCESS;
@@ -660,6 +648,7 @@ void bdt_enable(void) {
 
   if (sBtInterface && sBtInterface->bluetooth_enable_wrapper) {
     sBtInterface->bluetooth_enable_wrapper("l2cap_tool");
+    adapter_state_changed(BT_STATE_ON);
     status = BT_STATUS_SUCCESS;
   } else {
     printf("Error: wrapper interface not loaded \n");
@@ -675,6 +664,7 @@ void bdt_disable(void) {
 
   if (sBtInterface && sBtInterface->bluetooth_disable_wrapper) {
     sBtInterface->bluetooth_disable_wrapper();
+    adapter_state_changed(BT_STATE_OFF);
     status = BT_STATUS_SUCCESS;
   } else {
     printf("Error: wrapper interface not loaded \n");

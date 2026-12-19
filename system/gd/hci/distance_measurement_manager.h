@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * ​​​​​Changes from Qualcomm Technologies, Inc. are provided under the following license:
+ * Changes from Qualcomm Technologies, Inc. are provided under the following license:
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. 
  * SPDX-License-Identifier: BSD-3-Clause-Clear
  **********************************************************************************/
@@ -109,10 +109,13 @@ public:
                                         uint16_t connection_handle, hci::Role local_hci_role,
                                         uint16_t interval, DistanceMeasurementMethod method,
                                         DistanceMeasurementSightType sight_type,
-                                        DistanceMeasurementLocationType location_type) = 0;
+                                        DistanceMeasurementLocationType location_type,
+                                        CsRole cs_role = CsRole::INITIATOR,
+                                        bool send_data_to_responder = false) = 0;
   virtual void StopDistanceMeasurement(uint32_t session_id, const Address& address,
                                        uint16_t connection_handle,
                                        DistanceMeasurementMethod method) = 0;
+  virtual void SetBluetoothAudioStreaming(bool streaming) = 0;
   virtual void HandleRasClientConnectedEvent(
           const Address& address, uint16_t connection_handle, uint16_t att_handle,
           const std::vector<hal::VendorSpecificCharacteristic>& vendor_specific_data,

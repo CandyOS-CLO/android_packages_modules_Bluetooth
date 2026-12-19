@@ -38,12 +38,11 @@
 #include "stack/include/l2cdefs.h"
 #include "stack/l2cap/internal/l2c_api.h"
 #include "stack/l2cap/l2c_int.h"
-#include <cutils/properties.h>
-#include <bt_testapp.h>
 
 /* Flag passed to retransmit_i_frames() when all packets should be retransmitted
  */
 #define L2C_FCR_RETX_ALL_PKTS 0xFF
+
 using namespace bluetooth;
 
 /* this is the minimal offset required by OBX to process incoming packets */
@@ -154,7 +153,7 @@ static uint16_t l2c_fcr_rx_get_fcs(BT_HDR* p_buf) {
  *
  ******************************************************************************/
 void l2c_fcr_start_timer(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   uint32_t tout;
 
   /* The timers which are in milliseconds */
@@ -180,7 +179,7 @@ void l2c_fcr_start_timer(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 void l2c_fcr_stop_timer(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   alarm_cancel(p_ccb->fcrb.mon_retrans_timer);
 }
 
@@ -195,24 +194,24 @@ void l2c_fcr_stop_timer(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 void l2c_fcr_cleanup(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
 
   alarm_free(p_fcrb->mon_retrans_timer);
-  p_fcrb->mon_retrans_timer = NULL;
+  p_fcrb->mon_retrans_timer = nullptr;
   alarm_free(p_fcrb->ack_timer);
-  p_fcrb->ack_timer = NULL;
+  p_fcrb->ack_timer = nullptr;
 
   osi_free_and_reset((void**)&p_fcrb->p_rx_sdu);
 
   fixed_queue_free(p_fcrb->waiting_for_ack_q, osi_free);
-  p_fcrb->waiting_for_ack_q = NULL;
+  p_fcrb->waiting_for_ack_q = nullptr;
 
   fixed_queue_free(p_fcrb->srej_rcv_hold_q, osi_free);
-  p_fcrb->srej_rcv_hold_q = NULL;
+  p_fcrb->srej_rcv_hold_q = nullptr;
 
   fixed_queue_free(p_fcrb->retrans_q, osi_free);
-  p_fcrb->retrans_q = NULL;
+  p_fcrb->retrans_q = nullptr;
 
   memset(p_fcrb, 0, sizeof(tL2C_FCRB));
 }
@@ -228,7 +227,7 @@ void l2c_fcr_cleanup(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 BT_HDR* l2c_fcr_clone_buf(BT_HDR* p_buf, uint16_t new_offset, uint16_t no_of_bytes) {
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
   /*
    * NOTE: We allocate extra L2CAP_FCS_LEN octets, in case we need to put
    * the FCS (Frame Check Sequence) at the end of the buffer.
@@ -254,7 +253,7 @@ BT_HDR* l2c_fcr_clone_buf(BT_HDR* p_buf, uint16_t new_offset, uint16_t no_of_byt
  *
  ******************************************************************************/
 bool l2c_fcr_is_flow_controlled(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   if (p_ccb->peer_cfg.fcr.mode == L2CAP_FCR_ERTM_MODE) {
     /* Check if remote side flowed us off or the transmit window is full */
     if ((p_ccb->fcrb.remote_busy) ||
@@ -277,8 +276,8 @@ bool l2c_fcr_is_flow_controlled(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 static void prepare_I_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, bool is_retransmission) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
   uint8_t* p;
   uint16_t fcs;
@@ -344,8 +343,8 @@ static void prepare_I_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, bool is_retransmissi
 
   if (is_retransmission) {
     log::verbose(
-            "L2CAP eRTM ReTx I-frame  CID: 0x{:04x}  Len: {}  SAR: {}  TxSeq: {}  ReqSeq: {}  F: "
-            "{}",
+            "L2CAP eRTM ReTx I-frame  CID: 0x{:04x}  Len: {}  SAR: {}  TxSeq: {}  "
+            "ReqSeq: {}  F: {}",
             p_ccb->local_cid, p_buf->len,
             SAR_types[(ctrl_word & L2CAP_FCR_SAR_BITS) >> L2CAP_FCR_SAR_BITS_SHIFT],
             (ctrl_word & L2CAP_FCR_TX_SEQ_BITS) >> L2CAP_FCR_TX_SEQ_BITS_SHIFT,
@@ -353,8 +352,8 @@ static void prepare_I_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, bool is_retransmissi
             (ctrl_word & L2CAP_FCR_F_BIT) >> L2CAP_FCR_F_BIT_SHIFT);
   } else {
     log::verbose(
-            "L2CAP eRTM Tx I-frame CID: 0x{:04x}  Len: {}  SAR: {:<12s}  TxSeq: {}  ReqSeq: {}  F: "
-            "{}",
+            "L2CAP eRTM Tx I-frame CID: 0x{:04x}  Len: {}  SAR: {:<12s}  TxSeq: {} "
+            " ReqSeq: {}  F: {}",
             p_ccb->local_cid, p_buf->len,
             SAR_types[(ctrl_word & L2CAP_FCR_SAR_BITS) >> L2CAP_FCR_SAR_BITS_SHIFT],
             (ctrl_word & L2CAP_FCR_TX_SEQ_BITS) >> L2CAP_FCR_TX_SEQ_BITS_SHIFT,
@@ -378,7 +377,7 @@ static void prepare_I_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, bool is_retransmissi
  *
  ******************************************************************************/
 void l2c_fcr_send_S_frame(tL2C_CCB* p_ccb, uint16_t function_code, uint16_t pf_bit) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   uint8_t* p;
   uint16_t ctrl_word;
   uint16_t fcs;
@@ -428,8 +427,8 @@ void l2c_fcr_send_S_frame(tL2C_CCB* p_ccb, uint16_t function_code, uint16_t pf_b
   if ((((ctrl_word & L2CAP_FCR_SUP_BITS) >> L2CAP_FCR_SUP_SHIFT) == 1) ||
       (((ctrl_word & L2CAP_FCR_SUP_BITS) >> L2CAP_FCR_SUP_SHIFT) == 3)) {
     log::warn(
-            "L2CAP eRTM Tx S-frame  CID: 0x{:04x}  ctrlword: 0x{:04x}  Type: {}  ReqSeq: {}  P: {} "
-            " F: {}",
+            "L2CAP eRTM Tx S-frame  CID: 0x{:04x}  ctrlword: 0x{:04x}  Type: {}  "
+            "ReqSeq: {}  P: {}  F: {}",
             p_ccb->local_cid, ctrl_word,
             SUP_types[(ctrl_word & L2CAP_FCR_SUP_BITS) >> L2CAP_FCR_SUP_SHIFT],
             (ctrl_word & L2CAP_FCR_REQ_SEQ_BITS) >> L2CAP_FCR_REQ_SEQ_BITS_SHIFT,
@@ -438,8 +437,8 @@ void l2c_fcr_send_S_frame(tL2C_CCB* p_ccb, uint16_t function_code, uint16_t pf_b
     log::warn("Buf Len: {}", p_buf->len);
   } else {
     log::verbose(
-            "L2CAP eRTM Tx S-frame  CID: 0x{:04x}  ctrlword: 0x{:04x}  Type: {}  ReqSeq: {}  P: {} "
-            " F: {}",
+            "L2CAP eRTM Tx S-frame  CID: 0x{:04x}  ctrlword: 0x{:04x}  Type: {}  "
+            "ReqSeq: {}  P: {}  F: {}",
             p_ccb->local_cid, ctrl_word,
             SUP_types[(ctrl_word & L2CAP_FCR_SUP_BITS) >> L2CAP_FCR_SUP_SHIFT],
             (ctrl_word & L2CAP_FCR_REQ_SEQ_BITS) >> L2CAP_FCR_REQ_SEQ_BITS_SHIFT,
@@ -467,8 +466,8 @@ void l2c_fcr_send_S_frame(tL2C_CCB* p_ccb, uint16_t function_code, uint16_t pf_b
  *
  ******************************************************************************/
 void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
   uint8_t* p;
   uint16_t fcs;
   uint16_t min_pdu_len;
@@ -510,8 +509,8 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
     }
   } else {
     log::verbose(
-            "L2CAP eRTM Rx I-frame: cid: 0x{:04x}  Len: {}  SAR: {:<12s}  TxSeq: {}  ReqSeq: {}  "
-            "F: {}",
+            "L2CAP eRTM Rx I-frame: cid: 0x{:04x}  Len: {}  SAR: {:<12s}  TxSeq: "
+            "{}  ReqSeq: {}  F: {}",
             p_ccb->local_cid, p_buf->len,
             SAR_types[(ctrl_word & L2CAP_FCR_SAR_BITS) >> L2CAP_FCR_SAR_BITS_SHIFT],
             (ctrl_word & L2CAP_FCR_TX_SEQ_BITS) >> L2CAP_FCR_TX_SEQ_BITS_SHIFT,
@@ -520,8 +519,8 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
   }
 
   log::verbose(
-          "eRTM Rx Nxt_tx_seq {}, Lst_rx_ack {}, Nxt_seq_exp {}, Lst_ack_snt {}, wt_q.cnt {}, "
-          "tries {}",
+          "eRTM Rx Nxt_tx_seq {}, Lst_rx_ack {}, Nxt_seq_exp {}, Lst_ack_snt {}, "
+          "wt_q.cnt {}, tries {}",
           p_ccb->fcrb.next_tx_seq, p_ccb->fcrb.last_rx_ack, p_ccb->fcrb.next_seq_expected,
           p_ccb->fcrb.last_ack_sent, fixed_queue_length(p_ccb->fcrb.waiting_for_ack_q),
           p_ccb->fcrb.num_tries);
@@ -529,15 +528,12 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
   if (fcs_len != 0) {
     /* Verify FCS if using */
     p = ((uint8_t*)(p_buf + 1)) + p_buf->offset + p_buf->len - fcs_len;
+
     /* Extract and drop the FCS from the packet */
     STREAM_TO_UINT16(fcs, p);
     p_buf->len -= fcs_len;
 
     if (l2c_fcr_rx_get_fcs(p_buf) != fcs) {
-	  if(pts_send_rr_s_frame) {
-           p_ccb->fcrb.next_seq_expected = 1;
-           l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_RR, L2CAP_FCR_F_BIT);
-       }
       log::warn("Rx L2CAP PDU: CID: 0x{:04x}  BAD FCS", p_ccb->local_cid);
       osi_free(p_buf);
       return;
@@ -620,7 +616,7 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
     fixed_queue_t* temp_q = p_ccb->fcrb.srej_rcv_hold_q;
     p_ccb->fcrb.srej_rcv_hold_q = fixed_queue_new(SIZE_MAX);
 
-    while ((p_buf = (BT_HDR*)fixed_queue_try_dequeue(temp_q)) != NULL) {
+    while ((p_buf = (BT_HDR*)fixed_queue_try_dequeue(temp_q)) != nullptr) {
       if (p_ccb->in_use && (p_ccb->chnl_state == CST_OPEN)) {
         /* Get the control word */
         p = ((uint8_t*)(p_buf + 1)) + p_buf->offset - L2CAP_FCR_OVERHEAD;
@@ -628,8 +624,8 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
         STREAM_TO_UINT16(ctrl_word, p);
 
         log::verbose(
-                "l2c_fcr_proc_pdu() CID: 0x{:04x}  Process Buffer from SREJ_Hold_Q   TxSeq: {}  "
-                "Expected_Seq: {}",
+                "l2c_fcr_proc_pdu() CID: 0x{:04x}  Process Buffer from SREJ_Hold_Q "
+                "  TxSeq: {}  Expected_Seq: {}",
                 p_ccb->local_cid,
                 (ctrl_word & L2CAP_FCR_TX_SEQ_BITS) >> L2CAP_FCR_TX_SEQ_BITS_SHIFT,
                 p_ccb->fcrb.next_seq_expected);
@@ -649,46 +645,44 @@ void l2c_fcr_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
         l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_REJ, 0);
       }
     }
-    fixed_queue_free(temp_q, NULL);
+    fixed_queue_free(temp_q, nullptr);
 
     /* Now, if needed, send one RR for the whole held queue */
     if ((!p_ccb->fcrb.rej_sent) && (!p_ccb->fcrb.srej_sent) &&
         (p_ccb->fcrb.next_seq_expected != p_ccb->fcrb.last_ack_sent)) {
       l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_RR, 0);
-    } 
-    else {
+    } else {
       log::verbose(
-              "l2c_fcr_proc_pdu() not sending RR CID: 0x{:04x}  local_busy:{} rej_sent:{} "
-              "srej_sent:{} Expected_Seq:{} Last_Ack:{}",
+              "l2c_fcr_proc_pdu() not sending RR CID: 0x{:04x}  local_busy:{} "
+              "rej_sent:{} srej_sent:{} Expected_Seq:{} Last_Ack:{}",
               p_ccb->local_cid, 0, p_ccb->fcrb.rej_sent, p_ccb->fcrb.srej_sent,
               p_ccb->fcrb.next_seq_expected, p_ccb->fcrb.last_ack_sent);
     }
   }
 
   /* If a window has opened, check if we can send any more packets */
-  if ((!fixed_queue_is_empty(p_ccb->fcrb.retrans_q) ||
-        !fixed_queue_is_empty(p_ccb->xmit_hold_q)) &&
+  if ((!fixed_queue_is_empty(p_ccb->fcrb.retrans_q) || !fixed_queue_is_empty(p_ccb->xmit_hold_q)) &&
       (!p_ccb->fcrb.wait_ack) && (!l2c_fcr_is_flow_controlled(p_ccb))) {
-    l2c_link_check_send_pkts(p_ccb->p_lcb, 0, NULL);
+    l2c_link_check_send_pkts(p_ccb->p_lcb, 0, nullptr);
   }
 }
 
 /*******************************************************************************
-  *
-  * Function         l2c_lcc_proc_pdu
-  *
-  * Description      This function is the entry point for processing of a
-  *                  received PDU when in LE Coc flow control modes.
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+ *
+ * Function         l2c_lcc_proc_pdu
+ *
+ * Description      This function is the entry point for processing of a
+ *                  received PDU when in LE Coc flow control modes.
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+void l2c_lcc_proc_pdu(tL2C_CCB* p_ccb, BT_HDR* p_buf) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
   uint8_t* p = (uint8_t*)(p_buf + 1) + p_buf->offset;
   uint16_t sdu_length;
-  BT_HDR* p_data = NULL;
+  BT_HDR* p_data = nullptr;
 
   uint16_t local_mps = p_ccb->local_conn_cfg.mps;
   if (p_ccb->is_first_seg) {
@@ -699,8 +693,7 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
 
   /* Buffer length should not exceed local mps */
   if (p_buf->len > local_mps) {
-    log::error("buffer length={} exceeds local mps={}. Drop and disconnect.", p_buf->len,
-               local_mps);
+    log::error("buffer length={} exceeds local mps={}. Drop and disconnect", p_buf->len, local_mps);
 
     /* Discard the buffer and disconnect*/
     osi_free(p_buf);
@@ -710,7 +703,7 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
 
   if (p_ccb->is_first_seg) {
     if (p_buf->len < sizeof(sdu_length)) {
-      log::error("buffer length={} too small. Need at least 2.", p_buf->len);
+      log::error("buffer length={} too small. Need at least 2", p_buf->len);
       /* Discard the buffer */
       osi_free(p_buf);
       return;
@@ -719,8 +712,8 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
 
     /* Check the SDU Length with local MTU size */
     if (sdu_length > p_ccb->local_conn_cfg.mtu) {
-      log::error("sdu length={} exceeds local mtu={}. Drop and disconnect.", sdu_length,
-                  p_ccb->local_conn_cfg.mtu);
+      log::error("sdu length={} exceeds local mtu={}. Drop and disconnect", sdu_length,
+                 p_ccb->local_conn_cfg.mtu);
       /* Discard the buffer and disconnect*/
       osi_free(p_buf);
       l2cu_disconnect_chnl(p_ccb);
@@ -734,11 +727,14 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
       log::error("Invalid sdu_length: {}", sdu_length);
       /* Discard the buffer */
       osi_free(p_buf);
+      if (com_android_bluetooth_flags_l2cap_disconnect_on_invalid_sdu_len()) {
+        l2cu_disconnect_chnl(p_ccb);
+      }
       return;
     }
 
     p_data = (BT_HDR*)osi_malloc(BT_HDR_SIZE + sdu_length);
-    if (p_data == NULL) {
+    if (p_data == nullptr) {
       osi_free(p_buf);
       return;
     }
@@ -751,19 +747,19 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
 
   } else {
     p_data = p_ccb->ble_sdu;
-    if (p_data == NULL) {
+    if (p_data == nullptr) {
       osi_free(p_buf);
       return;
     }
     if (p_buf->len > (p_ccb->ble_sdu_length - p_data->len)) {
       log::error("buffer length={} too big. max={}. Dropped", p_data->len,
-                  p_ccb->ble_sdu_length - p_data->len);
+                 p_ccb->ble_sdu_length - p_data->len);
       osi_free(p_buf);
 
       /* Throw away all pending fragments and disconnects */
       p_ccb->is_first_seg = true;
       osi_free(p_ccb->ble_sdu);
-      p_ccb->ble_sdu = NULL;
+      p_ccb->ble_sdu = nullptr;
       p_ccb->ble_sdu_length = 0;
       l2cu_disconnect_chnl(p_ccb);
       return;
@@ -771,13 +767,13 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
   }
 
   memcpy((uint8_t*)(p_data + 1) + p_data->offset + p_data->len,
-          (uint8_t*)(p_buf + 1) + p_buf->offset, p_buf->len);
+         (uint8_t*)(p_buf + 1) + p_buf->offset, p_buf->len);
   p_data->len += p_buf->len;
   p = (uint8_t*)(p_data + 1) + p_data->offset;
   if (p_data->len == p_ccb->ble_sdu_length) {
     l2c_csm_execute(p_ccb, L2CEVT_L2CAP_DATA, p_data);
     p_ccb->is_first_seg = true;
-    p_ccb->ble_sdu = NULL;
+    p_ccb->ble_sdu = nullptr;
     p_ccb->ble_sdu_length = 0;
   } else if (p_data->len < p_ccb->ble_sdu_length) {
     p_ccb->is_first_seg = false;
@@ -788,16 +784,16 @@ void l2c_lcc_proc_pdu(tL2C_CCB * p_ccb, BT_HDR * p_buf) {
 }
 
 /*******************************************************************************
-  *
-  * Function         l2c_fcr_proc_tout
-  *
-  * Description      Handle a timeout. We should be in error recovery state.
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-void l2c_fcr_proc_tout(tL2C_CCB * p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+ *
+ * Function         l2c_fcr_proc_tout
+ *
+ * Description      Handle a timeout. We should be in error recovery state.
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+void l2c_fcr_proc_tout(tL2C_CCB* p_ccb) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   log::verbose(
           "l2c_fcr_proc_tout:  CID: 0x{:04x}  num_tries: {} (max: {})  wait_ack: "
           "{}  ack_q_count: {}",
@@ -815,21 +811,19 @@ void l2c_fcr_proc_tout(tL2C_CCB * p_ccb) {
 }
 
 /*******************************************************************************
-  *
-  * Function         l2c_fcr_proc_ack_tout
-  *
-  * Description      Send RR/RNR if we have not acked I frame
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-void l2c_fcr_proc_ack_tout(tL2C_CCB * p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::verbose(
-          "l2c_fcr_proc_ack_tout:  CID: 0x{:04x} State: {}  Wack:{}  Rq:{}  "
-          "Acked:{}",
-          p_ccb->local_cid, p_ccb->chnl_state, p_ccb->fcrb.wait_ack,
-          p_ccb->fcrb.next_seq_expected, p_ccb->fcrb.last_ack_sent);
+ *
+ * Function         l2c_fcr_proc_ack_tout
+ *
+ * Description      Send RR/RNR if we have not acked I frame
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+void l2c_fcr_proc_ack_tout(tL2C_CCB* p_ccb) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::verbose("l2c_fcr_proc_ack_tout:  CID: 0x{:04x} State: {}  Wack:{}  Rq:{}  Acked:{}",
+               p_ccb->local_cid, p_ccb->chnl_state, p_ccb->fcrb.wait_ack,
+               p_ccb->fcrb.next_seq_expected, p_ccb->fcrb.last_ack_sent);
 
   if ((p_ccb->chnl_state == CST_OPEN) && (!p_ccb->fcrb.wait_ack) &&
       (p_ccb->fcrb.last_ack_sent != p_ccb->fcrb.next_seq_expected)) {
@@ -838,23 +832,23 @@ void l2c_fcr_proc_ack_tout(tL2C_CCB * p_ccb) {
 }
 
 /*******************************************************************************
-  *
-  * Function         process_reqseq
-  *
-  * Description      Handle receive sequence number
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-static bool process_reqseq(tL2C_CCB * p_ccb, uint16_t ctrl_word) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+ *
+ * Function         process_reqseq
+ *
+ * Description      Handle receive sequence number
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+static bool process_reqseq(tL2C_CCB* p_ccb, uint16_t ctrl_word) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
   uint8_t req_seq, num_bufs_acked, xx;
   uint16_t ls;
   uint16_t full_sdus_xmitted;
 
   /* Receive sequence number does not ack anything for SREJ with P-bit set to
-    * zero */
+   * zero */
   if ((ctrl_word & L2CAP_FCR_S_FRAME_BIT) &&
       ((ctrl_word & L2CAP_FCR_SUP_BITS) == (L2CAP_FCR_SUP_SREJ << L2CAP_FCR_SUP_SHIFT)) &&
       ((ctrl_word & L2CAP_FCR_P_BIT) == 0)) {
@@ -875,10 +869,9 @@ static bool process_reqseq(tL2C_CCB * p_ccb, uint16_t ctrl_word) {
   if (num_bufs_acked > fixed_queue_length(p_fcrb->waiting_for_ack_q)) {
     /* The channel is closed if ReqSeq is not in range */
     log::warn(
-            "L2CAP eRTM Frame BAD Req_Seq - ctrl_word: 0x{:04x}  req_seq 0x{:02x}  last_rx_ack: "
-            "0x{:02x}  QCount: {}",
-            ctrl_word, req_seq, p_fcrb->last_rx_ack,
-            fixed_queue_length(p_fcrb->waiting_for_ack_q));
+            "L2CAP eRTM Frame BAD Req_Seq - ctrl_word: 0x{:04x}  req_seq 0x{:02x}  "
+            "last_rx_ack: 0x{:02x}  QCount: {}",
+            ctrl_word, req_seq, p_fcrb->last_rx_ack, fixed_queue_length(p_fcrb->waiting_for_ack_q));
 
     l2cu_disconnect_chnl(p_ccb);
     return false;
@@ -887,7 +880,7 @@ static bool process_reqseq(tL2C_CCB * p_ccb, uint16_t ctrl_word) {
   p_fcrb->last_rx_ack = req_seq;
 
   /* Now we can release all acknowledged frames, and restart the retransmission
-    * timer if needed */
+   * timer if needed */
   if (num_bufs_acked != 0) {
     p_fcrb->num_tries = 0;
     full_sdus_xmitted = 0;
@@ -934,17 +927,17 @@ static bool process_reqseq(tL2C_CCB * p_ccb, uint16_t ctrl_word) {
 }
 
 /*******************************************************************************
-  *
-  * Function         process_s_frame
-  *
-  * Description      Process an S frame
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-static void process_s_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+ *
+ * Function         process_s_frame
+ *
+ * Description      Process an S frame
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+static void process_s_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, uint16_t ctrl_word) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
 
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
   uint16_t s_frame_type = (ctrl_word & L2CAP_FCR_SUP_BITS) >> L2CAP_FCR_SUP_SHIFT;
@@ -956,7 +949,7 @@ static void process_s_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
   }
 
   log::verbose("process_s_frame ctrl_word 0x{:04x} fcrb_remote_busy:{}", ctrl_word,
-                p_fcrb->remote_busy);
+               p_fcrb->remote_busy);
 
   if (ctrl_word & L2CAP_FCR_P_BIT) {
     p_fcrb->rej_sent = false;  /* After checkpoint, we can send another REJ */
@@ -992,7 +985,7 @@ static void process_s_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
 
   if (all_ok) {
     /* If polled, we need to respond with F-bit. Note, we may have sent a
-      * I-frame with the F-bit */
+     * I-frame with the F-bit */
     if (p_fcrb->send_f_rsp) {
       if (p_fcrb->srej_sent) {
         l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_SREJ, L2CAP_FCR_F_BIT);
@@ -1010,24 +1003,23 @@ static void process_s_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
 }
 
 /*******************************************************************************
-  *
-  * Function         process_i_frame
-  *
-  * Description      Process an I frame
-  *
-  * Returns          -
-  *
-  ******************************************************************************/
-static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word,
-                            bool delay_ack) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+ *
+ * Function         process_i_frame
+ *
+ * Description      Process an I frame
+ *
+ * Returns          -
+ *
+ ******************************************************************************/
+static void process_i_frame(tL2C_CCB* p_ccb, BT_HDR* p_buf, uint16_t ctrl_word, bool delay_ack) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
 
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
   uint8_t tx_seq, num_lost, num_to_ack, next_srej;
 
   /* If we were doing checkpoint recovery, first retransmit all unacked I-frames
-    */
+   */
   if (ctrl_word & L2CAP_FCR_F_BIT) {
     if (!retransmit_i_frames(p_ccb, L2C_FCR_RETX_ALL_PKTS)) {
       osi_free(p_buf);
@@ -1050,30 +1042,29 @@ static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
       osi_free(p_buf);
     } else {
       log::warn(
-              "process_i_frame() CID: 0x{:04x}  Lost: {}  tx_seq:{}  ExpTxSeq {}  Rej: {}  SRej: "
-              "{}",
+              "process_i_frame() CID: 0x{:04x}  Lost: {}  tx_seq:{}  ExpTxSeq {}  "
+              "Rej: {}  SRej: {}",
               p_ccb->local_cid, num_lost, tx_seq, p_fcrb->next_seq_expected, p_fcrb->rej_sent,
               p_fcrb->srej_sent);
 
       if (p_fcrb->srej_sent) {
         /* If SREJ sent, save the frame for later processing as long as it is in
-          * sequence */
-        next_srej =
-                (((BT_HDR*)fixed_queue_try_peek_last(p_fcrb->srej_rcv_hold_q))->layer_specific +
-                  1) &
-                L2CAP_FCR_SEQ_MODULO;
+         * sequence */
+        next_srej = (((BT_HDR*)fixed_queue_try_peek_last(p_fcrb->srej_rcv_hold_q))->layer_specific +
+                     1) &
+                    L2CAP_FCR_SEQ_MODULO;
 
         if ((tx_seq == next_srej) &&
             (fixed_queue_length(p_fcrb->srej_rcv_hold_q) < p_ccb->our_cfg.fcr.tx_win_sz)) {
           log::verbose("process_i_frame() Lost: {}  tx_seq:{}  ExpTxSeq {}  Rej: {}  SRej1",
-                        num_lost, tx_seq, p_fcrb->next_seq_expected, p_fcrb->rej_sent);
+                       num_lost, tx_seq, p_fcrb->next_seq_expected, p_fcrb->rej_sent);
 
           p_buf->layer_specific = tx_seq;
           fixed_queue_enqueue(p_fcrb->srej_rcv_hold_q, p_buf);
         } else {
           log::warn(
-                  "process_i_frame() CID: 0x{:04x}  frame dropped in Srej Sent next_srej:{}  "
-                  "hold_q.count:{}  win_sz:{}",
+                  "process_i_frame() CID: 0x{:04x}  frame dropped in Srej Sent "
+                  "next_srej:{}  hold_q.count:{}  win_sz:{}",
                   p_ccb->local_cid, next_srej, fixed_queue_length(p_fcrb->srej_rcv_hold_q),
                   p_ccb->our_cfg.fcr.tx_win_sz);
 
@@ -1082,15 +1073,15 @@ static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
         }
       } else if (p_fcrb->rej_sent) {
         log::warn(
-                "process_i_frame() CID: 0x{:04x}  Lost: {}  tx_seq:{}  ExpTxSeq {}  Rej: 1  "
-                "SRej: {}",
+                "process_i_frame() CID: 0x{:04x}  Lost: {}  tx_seq:{}  ExpTxSeq {} "
+                " Rej: 1  SRej: {}",
                 p_ccb->local_cid, num_lost, tx_seq, p_fcrb->next_seq_expected, p_fcrb->srej_sent);
 
         /* If REJ sent, just drop the frame */
         osi_free(p_buf);
       } else {
         log::verbose("process_i_frame() CID: 0x{:04x}  tx_seq:{}  ExpTxSeq {}  Rej: {}",
-                      p_ccb->local_cid, tx_seq, p_fcrb->next_seq_expected, p_fcrb->rej_sent);
+                     p_ccb->local_cid, tx_seq, p_fcrb->next_seq_expected, p_fcrb->rej_sent);
 
         /* If only one lost, we will send SREJ, otherwise we will send REJ */
         if (num_lost > 1) {
@@ -1099,8 +1090,8 @@ static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
           l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_REJ, 0);
         } else {
           if (!fixed_queue_is_empty(p_fcrb->srej_rcv_hold_q)) {
-            log::error("process_i_frame() CID: 0x{:04x}  sending SREJ tx_seq:{} hold_q.count:{}",
-                        p_ccb->local_cid, tx_seq, fixed_queue_length(p_fcrb->srej_rcv_hold_q));
+            log::error("process_i_frame() CID: 0x{:04x} sending SREJ tx_seq:{} hold_q.count:{}",
+                       p_ccb->local_cid, tx_seq, fixed_queue_length(p_fcrb->srej_rcv_hold_q));
           }
           p_buf->layer_specific = tx_seq;
           fixed_queue_enqueue(p_fcrb->srej_rcv_hold_q, p_buf);
@@ -1117,19 +1108,19 @@ static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
   p_fcrb->rej_sent = p_fcrb->srej_sent = false;
 
   /* Adjust the next_seq, so that if the upper layer sends more data in the
-      callback
-      context, the received frame is acked by an I-frame. */
+     callback
+     context, the received frame is acked by an I-frame. */
   p_fcrb->next_seq_expected = (tx_seq + 1) & L2CAP_FCR_SEQ_MODULO;
 
   /* If any SAR problem in eRTM mode, spec says disconnect. */
   if (!do_sar_reassembly(p_ccb, p_buf, ctrl_word)) {
-    log::warn("process_i_frame() CID: 0x{:04x}  reassembly failed", p_ccb->local_cid);
+    log::warn("process_i_frame() CID: 0x{:04x} reassembly failed", p_ccb->local_cid);
     l2cu_disconnect_chnl(p_ccb);
     return;
   }
 
   /* RR optimization - if peer can still send us more, then start an ACK timer
-    */
+   */
   num_to_ack = (p_fcrb->next_seq_expected - p_fcrb->last_ack_sent) & L2CAP_FCR_SEQ_MODULO;
 
   if (num_to_ack < p_ccb->fcrb.max_held_acks) {
@@ -1139,32 +1130,32 @@ static void process_i_frame(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word
   /* We should neve never ack frame if we are not in OPEN state */
   if ((num_to_ack != 0) && p_ccb->in_use && (p_ccb->chnl_state == CST_OPEN)) {
     /* If no frames are awaiting transmission or are held, send an RR or RNR
-      * S-frame for ack */
+     * S-frame for ack */
     if (delay_ack) {
       /* If it is the first I frame we did not ack, start ack timer */
       if (!alarm_is_scheduled(p_ccb->fcrb.ack_timer)) {
         alarm_set_on_mloop(p_ccb->fcrb.ack_timer, L2CAP_FCR_ACK_TIMEOUT_MS,
-                            l2c_fcrb_ack_timer_timeout, p_ccb);
+                           l2c_fcrb_ack_timer_timeout, p_ccb);
       }
     } else if ((fixed_queue_is_empty(p_ccb->xmit_hold_q) || l2c_fcr_is_flow_controlled(p_ccb)) &&
-                fixed_queue_is_empty(p_ccb->fcrb.srej_rcv_hold_q)) {
+               fixed_queue_is_empty(p_ccb->fcrb.srej_rcv_hold_q)) {
       l2c_fcr_send_S_frame(p_ccb, L2CAP_FCR_SUP_RR, 0);
     }
   }
 }
 
 /*******************************************************************************
-  *
-  * Function         do_sar_reassembly
-  *
-  * Description      Process SAR bits and re-assemble frame
-  *
-  * Returns          true if all OK, else false
-  *
-  ******************************************************************************/
-static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_word) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_buf != NULL, "assert failed: p_buf != NULL");
+ *
+ * Function         do_sar_reassembly
+ *
+ * Description      Process SAR bits and re-assemble frame
+ *
+ * Returns          true if all OK, else false
+ *
+ ******************************************************************************/
+static bool do_sar_reassembly(tL2C_CCB* p_ccb, BT_HDR* p_buf, uint16_t ctrl_word) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_buf != nullptr, "assert failed: p_buf != NULL");
 
   tL2C_FCRB* p_fcrb = &p_ccb->fcrb;
   uint16_t sar_type = ctrl_word & L2CAP_FCR_SEG_BITS;
@@ -1173,8 +1164,8 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
 
   /* Check if the SAR state is correct */
   if ((sar_type == L2CAP_FCR_UNSEG_SDU) || (sar_type == L2CAP_FCR_START_SDU)) {
-    if (p_fcrb->p_rx_sdu != NULL) {
-      log::warn("SAR - got unexpected unsegmented or start SDU  Expected len: {}  Got so far: {}",
+    if (p_fcrb->p_rx_sdu != nullptr) {
+      log::warn("SAR - got unexpected unsegmented or start SDU Expected len: {} Got so far: {}",
                 p_fcrb->rx_sdu_len, p_fcrb->p_rx_sdu->len);
 
       packet_ok = false;
@@ -1185,7 +1176,7 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
       packet_ok = false;
     }
   } else {
-    if (p_fcrb->p_rx_sdu == NULL) {
+    if (p_fcrb->p_rx_sdu == nullptr) {
       log::warn("SAR - got unexpected cont or end SDU");
       packet_ok = false;
     }
@@ -1202,8 +1193,7 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
       p_buf->len -= 2;
 
       if (p_fcrb->rx_sdu_len > p_ccb->max_rx_mtu) {
-        log::warn("SAR - SDU len: {}  larger than MTU: {}", p_fcrb->rx_sdu_len,
-                  p_ccb->max_rx_mtu);
+        log::warn("SAR - SDU len: {} larger than MTU: {}", p_fcrb->rx_sdu_len, p_ccb->max_rx_mtu);
         packet_ok = false;
       } else {
         p_fcrb->p_rx_sdu =
@@ -1216,26 +1206,26 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
     if (packet_ok) {
       if ((p_fcrb->p_rx_sdu->len + p_buf->len) > p_fcrb->rx_sdu_len) {
         log::error("SAR - SDU len exceeded  Type: {}   Lengths: {} {} {}", sar_type,
-                    p_fcrb->p_rx_sdu->len, p_buf->len, p_fcrb->rx_sdu_len);
+                   p_fcrb->p_rx_sdu->len, p_buf->len, p_fcrb->rx_sdu_len);
         packet_ok = false;
       } else if ((sar_type == L2CAP_FCR_END_SDU) &&
-                  ((p_fcrb->p_rx_sdu->len + p_buf->len) != p_fcrb->rx_sdu_len)) {
+                 ((p_fcrb->p_rx_sdu->len + p_buf->len) != p_fcrb->rx_sdu_len)) {
         log::warn("SAR - SDU end rcvd but SDU incomplete: {} {} {}", p_fcrb->p_rx_sdu->len,
                   p_buf->len, p_fcrb->rx_sdu_len);
         packet_ok = false;
       } else {
         memcpy(((uint8_t*)(p_fcrb->p_rx_sdu + 1)) + p_fcrb->p_rx_sdu->offset +
-                        p_fcrb->p_rx_sdu->len,
-                p, p_buf->len);
+                       p_fcrb->p_rx_sdu->len,
+               p, p_buf->len);
 
         p_fcrb->p_rx_sdu->len += p_buf->len;
 
         osi_free(p_buf);
-        p_buf = NULL;
+        p_buf = nullptr;
 
         if (sar_type == L2CAP_FCR_END_SDU) {
           p_buf = p_fcrb->p_rx_sdu;
-          p_fcrb->p_rx_sdu = NULL;
+          p_fcrb->p_rx_sdu = nullptr;
         }
       }
     }
@@ -1243,9 +1233,9 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
 
   if (!packet_ok) {
     osi_free(p_buf);
-  } else if (p_buf != NULL) {
-    if (p_ccb->local_cid < L2CAP_BASE_APPL_CID && (p_ccb->local_cid >= L2CAP_FIRST_FIXED_CHNL &&
-                                                    p_ccb->local_cid <= L2CAP_LAST_FIXED_CHNL)) {
+  } else if (p_buf != nullptr) {
+    if (p_ccb->local_cid < L2CAP_BASE_APPL_CID &&
+        (p_ccb->local_cid >= L2CAP_FIRST_FIXED_CHNL && p_ccb->local_cid <= L2CAP_LAST_FIXED_CHNL)) {
       if (l2cb.fixed_reg[p_ccb->local_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb) {
         l2cu_fixed_channel_data_cb(p_ccb->p_lcb, p_ccb->local_cid, p_buf);
       }
@@ -1258,18 +1248,18 @@ static bool do_sar_reassembly(tL2C_CCB * p_ccb, BT_HDR * p_buf, uint16_t ctrl_wo
 }
 
 /*******************************************************************************
-  *
-  * Function         retransmit_i_frames
-  *
-  * Description      This function retransmits i-frames awaiting acks.
-  *
-  * Returns          bool    - true if retransmitted
-  *
-  ******************************************************************************/
-static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+ *
+ * Function         retransmit_i_frames
+ *
+ * Description      This function retransmits i-frames awaiting acks.
+ *
+ * Returns          bool    - true if retransmitted
+ *
+ ******************************************************************************/
+static bool retransmit_i_frames(tL2C_CCB* p_ccb, uint8_t tx_seq) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
 
-  BT_HDR* p_buf = NULL;
+  BT_HDR* p_buf = nullptr;
   uint8_t* p;
   uint8_t buf_seq;
   uint16_t ctrl_word;
@@ -1278,8 +1268,8 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
       (p_ccb->peer_cfg.fcr.max_transmit != 0) &&
       (p_ccb->fcrb.num_tries >= p_ccb->peer_cfg.fcr.max_transmit)) {
     log::verbose(
-            "Max Tries Exceeded:  (last_acq: {}  CID: 0x{:04x}  num_tries: {} (max: {}) "
-            "ack_q_count: {}",
+            "Max Tries Exceeded:  (last_acq: {}  CID: 0x{:04x}  num_tries: {} "
+            "(max: {}) ack_q_count: {}",
             p_ccb->fcrb.last_rx_ack, p_ccb->local_cid, p_ccb->fcrb.num_tries,
             p_ccb->peer_cfg.fcr.max_transmit, fixed_queue_length(p_ccb->fcrb.waiting_for_ack_q));
 
@@ -1288,17 +1278,17 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
   }
 
   /* tx_seq indicates whether to retransmit a specific sequence or all (if ==
-    * L2C_FCR_RETX_ALL_PKTS) */
-  list_t* list_ack = NULL;
-  const list_node_t* node_ack = NULL;
+   * L2C_FCR_RETX_ALL_PKTS) */
+  list_t* list_ack = nullptr;
+  const list_node_t* node_ack = nullptr;
   if (!fixed_queue_is_empty(p_ccb->fcrb.waiting_for_ack_q)) {
     list_ack = fixed_queue_get_list(p_ccb->fcrb.waiting_for_ack_q);
     node_ack = list_begin(list_ack);
   }
   if (tx_seq != L2C_FCR_RETX_ALL_PKTS) {
     /* If sending only one, the sequence number tells us which one. Look for it.
-      */
-    if (list_ack != NULL) {
+     */
+    if (list_ack != nullptr) {
       for (; node_ack != list_end(list_ack); node_ack = list_next(node_ack)) {
         p_buf = (BT_HDR*)list_node(node_ack);
         /* Get the old control word */
@@ -1318,14 +1308,14 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
 
     if (!p_buf) {
       log::error("retransmit_i_frames() UNKNOWN seq: {}  q_count: {}", tx_seq,
-                  fixed_queue_length(p_ccb->fcrb.waiting_for_ack_q));
+                 fixed_queue_length(p_ccb->fcrb.waiting_for_ack_q));
       return true;
     }
   } else {
     // Iterate though list and flush the amount requested from
     // the transmit data queue that satisfy the layer and event conditions.
     for (list_node_t* node_tmp = list_begin(p_ccb->p_lcb->link_xmit_data_q);
-          node_tmp != list_end(p_ccb->p_lcb->link_xmit_data_q);) {
+         node_tmp != list_end(p_ccb->p_lcb->link_xmit_data_q);) {
       BT_HDR* p_tmp = (BT_HDR*)list_node(node_tmp);
       node_tmp = list_next(node_tmp);
 
@@ -1341,12 +1331,12 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
       osi_free(fixed_queue_try_dequeue(p_ccb->fcrb.retrans_q));
     }
 
-    if (list_ack != NULL) {
+    if (list_ack != nullptr) {
       node_ack = list_begin(list_ack);
     }
   }
 
-  if (list_ack != NULL) {
+  if (list_ack != nullptr) {
     while (node_ack != list_end(list_ack)) {
       p_buf = (BT_HDR*)list_node(node_ack);
       node_ack = list_next(node_ack);
@@ -1358,13 +1348,13 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
         fixed_queue_enqueue(p_ccb->fcrb.retrans_q, p_buf2);
       }
 
-      if ((tx_seq != L2C_FCR_RETX_ALL_PKTS) || (p_buf2 == NULL)) {
+      if ((tx_seq != L2C_FCR_RETX_ALL_PKTS) || (p_buf2 == nullptr)) {
         break;
       }
     }
   }
 
-  l2c_link_check_send_pkts(p_ccb->p_lcb, 0, NULL);
+  l2c_link_check_send_pkts(p_ccb->p_lcb, 0, nullptr);
 
   if (fixed_queue_length(p_ccb->fcrb.waiting_for_ack_q)) {
     p_ccb->fcrb.num_tries++;
@@ -1375,16 +1365,16 @@ static bool retransmit_i_frames(tL2C_CCB * p_ccb, uint8_t tx_seq) {
 }
 
 /*******************************************************************************
-  *
-  * Function         l2c_fcr_get_next_xmit_sdu_seg
-  *
-  * Description      Get the next SDU segment to transmit.
-  *
-  * Returns          pointer to buffer with segment or NULL
-  *
-  ******************************************************************************/
-BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_length) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+ *
+ * Function         l2c_fcr_get_next_xmit_sdu_seg
+ *
+ * Description      Get the next SDU segment to transmit.
+ *
+ * Returns          pointer to buffer with segment or NULL
+ *
+ ******************************************************************************/
+BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB* p_ccb, uint16_t max_packet_length) {
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
 
   bool first_seg = false,   /* The segment is the first part of data  */
           mid_seg = false,  /* The segment is the middle part of data */
@@ -1395,11 +1385,11 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
   uint16_t max_pdu = p_ccb->tx_mps /* Needed? - L2CAP_MAX_HEADER_FCS*/;
 
   /* If there is anything in the retransmit queue, that goes first
-    */
+   */
   p_buf = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->fcrb.retrans_q);
-  if (p_buf != NULL) {
+  if (p_buf != nullptr) {
     /* Update Rx Seq and FCS if we acked some packets while this one was queued
-      */
+     */
     prepare_I_frame(p_ccb, p_buf, true);
 
     p_buf->event = p_ccb->local_cid;
@@ -1419,7 +1409,7 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
   /* If there is more data than the MPS, it requires segmentation */
   if (p_buf->len > max_pdu) {
     /* We are using the "event" field to tell is if we already started
-      * segmentation */
+     * segmentation */
     if (p_buf->event == 0) {
       first_seg = true;
       sdu_len = p_buf->len;
@@ -1432,7 +1422,7 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
     /* Get a new buffer and copy the data that can be sent in a PDU */
     p_xmit = l2c_fcr_clone_buf(p_buf, L2CAP_MIN_OFFSET + L2CAP_SDU_LEN_OFFSET, max_pdu);
 
-    if (p_xmit != NULL) {
+    if (p_xmit != nullptr) {
       p_buf->event = p_ccb->local_cid;
       p_xmit->event = p_ccb->local_cid;
 
@@ -1444,7 +1434,7 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
     } else {
       /* Should never happen if the application has configured buffers correctly */
       log::error("L2CAP - cannot get buffer for segmentation, max_pdu: {}", max_pdu);
-      return NULL;
+      return nullptr;
     }
   } else {
     /* Use the original buffer if no segmentation, or the last segment */
@@ -1509,7 +1499,7 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
 
       /* Pretend we sent it and it got lost */
       fixed_queue_enqueue(p_ccb->fcrb.waiting_for_ack_q, p_xmit);
-      return NULL;
+      return nullptr;
     } else {
       /* We will not save the FCS in case we reconfigure and change options */
       p_wack->len -= fcs_len;
@@ -1526,7 +1516,7 @@ BT_HDR* l2c_fcr_get_next_xmit_sdu_seg(tL2C_CCB * p_ccb, uint16_t max_packet_leng
  * pointer to buffer with PDU. |last_piece_of_sdu| will be set to true, if
  * returned PDU is last piece from this SDU.*/
 BT_HDR* l2c_lcc_get_next_xmit_sdu_seg(tL2C_CCB* p_ccb, bool* last_piece_of_sdu) {
-  uint16_t max_pdu = p_ccb->peer_conn_cfg.mps /* The max payload size is MPS */;
+  uint16_t max_pdu = p_ccb->peer_conn_cfg.mps; /* the max payload size is MPS */
 
   BT_HDR* p_buf = (BT_HDR*)fixed_queue_try_peek_first(p_ccb->xmit_hold_q);
   bool first_pdu = (p_buf->event == 0) ? true : false;
@@ -1599,7 +1589,7 @@ BT_HDR* l2c_lcc_get_next_xmit_sdu_seg(tL2C_CCB* p_ccb, bool* last_piece_of_sdu) 
  *
  ******************************************************************************/
 uint8_t l2c_fcr_chk_chan_modes(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
 
   /* Remove nonbasic options that the peer does not support */
   if (!(p_ccb->p_lcb->peer_ext_fea & L2CAP_EXTFEA_ENH_RETRANS) &&
@@ -1628,7 +1618,7 @@ uint8_t l2c_fcr_chk_chan_modes(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 void l2c_fcr_adj_monitor_retran_timeout(tL2C_CCB* p_ccb) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
 
   /* adjust our monitor/retran timeout */
   if (p_ccb->out_cfg_fcr_present) {
@@ -1663,8 +1653,8 @@ void l2c_fcr_adj_monitor_retran_timeout(tL2C_CCB* p_ccb) {
  *
  ******************************************************************************/
 void l2c_fcr_adj_our_rsp_options(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_cfg != NULL, "assert failed: p_cfg != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_cfg != nullptr, "assert failed: p_cfg != NULL");
 
   /* adjust our monitor/retran timeout */
   l2c_fcr_adj_monitor_retran_timeout(p_ccb);
@@ -1704,8 +1694,8 @@ void l2c_fcr_adj_our_rsp_options(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
  *
  ******************************************************************************/
 bool l2c_fcr_renegotiate_chan(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_cfg != NULL, "assert failed: p_cfg != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_cfg != nullptr, "assert failed: p_cfg != NULL");
 
   uint8_t peer_mode = p_ccb->our_cfg.fcr.mode;
   bool can_renegotiate;
@@ -1789,8 +1779,8 @@ bool l2c_fcr_renegotiate_chan(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
  *
  ******************************************************************************/
 uint8_t l2c_fcr_process_peer_cfg_req(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
-  log::assert_that(p_ccb != NULL, "assert failed: p_ccb != NULL");
-  log::assert_that(p_cfg != NULL, "assert failed: p_cfg != NULL");
+  log::assert_that(p_ccb != nullptr, "assert failed: p_ccb != NULL");
+  log::assert_that(p_cfg != nullptr, "assert failed: p_cfg != NULL");
 
   uint16_t max_retrans_size;
   uint8_t fcr_ok = L2CAP_PEER_CFG_OK;
@@ -1798,8 +1788,8 @@ uint8_t l2c_fcr_process_peer_cfg_req(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
   p_ccb->p_lcb->w4_info_rsp = false; /* Handles T61x SonyEricsson Bug in Info Request */
 
   log::verbose(
-          "l2c_fcr_process_peer_cfg_req() CFG fcr_present:{} fcr.mode:{} CCB FCR mode:{} "
-          "preferred: {}",
+          "l2c_fcr_process_peer_cfg_req() CFG fcr_present:{} fcr.mode:{} CCB FCR "
+          "mode:{} preferred: {}",
           p_cfg->fcr_present, p_cfg->fcr.mode, p_ccb->our_cfg.fcr.mode,
           p_ccb->p_rcb->ertm_info.preferred_mode);
 
@@ -1849,6 +1839,13 @@ uint8_t l2c_fcr_process_peer_cfg_req(tL2C_CCB* p_ccb, tL2CAP_CFG_INFO* p_cfg) {
       } else {
         max_retrans_size = OBX_LRG_DATA_BUF_SIZE - sizeof(BT_HDR) - L2CAP_MIN_OFFSET -
                            L2CAP_SDU_LEN_OFFSET - fcs_len;
+      }
+
+      /* Ensure the MPS is at least the minimum */
+      if (p_cfg->fcr.mps > 0 && p_cfg->fcr.mps < 8) {
+        p_cfg->fcr.mps = 8;
+        p_ccb->out_cfg_fcr_present = true;
+        fcr_ok = L2CAP_PEER_CFG_UNACCEPTABLE;
       }
 
       /* Ensure the MPS is at least the minimum */

@@ -16,6 +16,8 @@
 
 #include "hearing_aid_software_encoding.h"
 
+#include <base/logging.h>
+
 #include "aidl/hearing_aid_software_encoding_aidl.h"
 #include "hal_version_manager.h"
 #include "hidl/hearing_aid_software_encoding_hidl.h"
@@ -39,7 +41,7 @@ bool is_hal_enabled() {
 }
 
 // Initialize BluetoothAudio HAL: openProvider
-bool init(StreamCallbacks stream_cb, bluetooth::common::MessageLoopThread* message_loop) {
+bool init(const StreamCallbacks& stream_cb, bluetooth::common::MessageLoopThread* message_loop) {
   if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
     return hidl::hearing_aid::init(stream_cb, message_loop);
   } else if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::AIDL) {

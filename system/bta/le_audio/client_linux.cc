@@ -38,12 +38,13 @@ public:
           bluetooth::le_audio::btle_audio_codec_config_t output_codec_config) override {}
   void SetCcidInformation(int ccid, int context_type) override {}
   void SetInCall(bool in_call) override {}
+  void SetInVoiceAssistant(bool in_voice_assistant) override {}
   std::vector<RawAddress> GetGroupDevices(const int group_id) override { return {}; }
   void ProcessPendingGroupNotifyInactive(const int group_id) override {}
 };
 
 void LeAudioClient::Initialize(
-        bluetooth::le_audio::LeAudioClientCallbacks* callbacks, base::OnceClosure initCb,
+        bluetooth::le_audio::LeAudioClientCallbacks* callbacks,
         base::OnceCallback<bool()> hal_2_1_verifier,
         const std::vector<bluetooth::le_audio::btle_audio_codec_config_t>& offloading_preference) {}
 void LeAudioClient::Cleanup(void) {}

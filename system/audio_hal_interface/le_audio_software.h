@@ -103,6 +103,8 @@ private:
     virtual void StartSession() = 0;
     virtual void StopSession() = 0;
     virtual void ConfirmSuspendRequest() = 0;
+    virtual void NotifyNonSuspendedReconfigInitiated() = 0;
+    virtual void NotifyNonSuspendedReconfigComplete() = 0;
     virtual void ConfirmStreamingRequest(bool force) = 0;
     virtual void CancelStreamingRequest() = 0;
     virtual void CancelStreamingRequestWithUnsupported() = 0;
@@ -118,7 +120,7 @@ public:
   class Sink : public IClientInterfaceEndpoint {
   public:
     Sink(bool is_broadcaster = false) : is_broadcaster_(is_broadcaster) {}
-    virtual ~Sink() = default;
+    ~Sink() override = default;
 
     void Cleanup() override;
     void SetPcmParameters(const PcmParameters& params) override;
@@ -126,6 +128,8 @@ public:
     void StartSession() override;
     void StopSession() override;
     void ConfirmSuspendRequest() override;
+    void NotifyNonSuspendedReconfigInitiated() override;
+    void NotifyNonSuspendedReconfigComplete() override;
     void ConfirmStreamingRequest(bool force) override;
     void CancelStreamingRequest() override;
     void CancelStreamingRequestWithUnsupported() override;
@@ -162,7 +166,7 @@ public:
   class Source : public IClientInterfaceEndpoint {
   public:
     Source(bool is_broadcast_sink = false) : is_broadcast_sink_(is_broadcast_sink) {}
-    virtual ~Source() = default;
+    ~Source() override = default;
 
     void Cleanup() override;
     void SetPcmParameters(const PcmParameters& params) override;
@@ -170,6 +174,8 @@ public:
     void StartSession() override;
     void StopSession() override;
     void ConfirmSuspendRequest() override;
+    void NotifyNonSuspendedReconfigInitiated() override;
+    void NotifyNonSuspendedReconfigComplete() override;
     void ConfirmStreamingRequest(bool force) override;
     void CancelStreamingRequest() override;
     void CancelStreamingRequestWithUnsupported() override;
@@ -198,7 +204,8 @@ public:
 
   // Get LE Audio sink client interface if it's not previously acquired and not
   // yet released.
-  Sink* GetSink(StreamCallbacks stream_cb, bluetooth::common::MessageLoopThread* message_loop,
+  Sink* GetSink(const StreamCallbacks& stream_cb,
+                bluetooth::common::MessageLoopThread* message_loop,
                 bool is_broadcasting_session_type);
   // This should be called before trying to get unicast sink interface
   bool IsUnicastSinkAcquired();
@@ -209,7 +216,8 @@ public:
 
   // Get LE Audio source client interface if it's not previously acquired and
   // not yet released.
-  Source* GetSource(StreamCallbacks stream_cb, bluetooth::common::MessageLoopThread* message_loop,
+  Source* GetSource(const StreamCallbacks& stream_cb,
+                    bluetooth::common::MessageLoopThread* message_loop,
                     bool is_broadcasting_session_type = false);
   // This should be called before trying to get unicast source interface
   bool IsUnicastSourceAcquired();
@@ -219,7 +227,7 @@ public:
   bool ReleaseSource(Source* source);
 
   // Sets Dynamic Spatial Audio modes supported by the remote device
-  void SetAllowedDsaModes(DsaModes dsa_modes);
+  void SetAllowedDsaModes(const DsaModes& dsa_modes);
 
   // Get interface, if previously not initialized - it'll initialize
   // singleton.

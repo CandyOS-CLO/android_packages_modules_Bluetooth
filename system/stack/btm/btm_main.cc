@@ -37,7 +37,7 @@
 #include "stack/include/btm_client_interface.h"
 #include "stack/include/btm_log_history.h"
 #include "stack/include/main_thread.h"
-#include "btif/include/stack_manager_t.h"
+#include "btif/include/stack_manager.h"
 
 using namespace bluetooth;
 

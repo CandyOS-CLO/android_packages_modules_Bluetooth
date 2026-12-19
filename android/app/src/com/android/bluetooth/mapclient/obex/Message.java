@@ -20,7 +20,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.math.BigInteger;
-import java.util.Date;
+import java.time.Instant;
 import java.util.Map;
 
 /**
@@ -34,7 +34,7 @@ public class Message {
 
     private final String mSubject;
 
-    private final Date mDateTime;
+    private final Instant mDateTime;
 
     private final String mSenderName;
 
@@ -94,7 +94,7 @@ public class Message {
         String dateTime = attrs.get("datetime");
         // Handle possible NPE when not able to retrieve datetime attribute
         if (dateTime != null) {
-            mDateTime = (new ObexTime(dateTime)).getTime();
+            mDateTime = (new ObexTime(dateTime)).getInstant();
         } else {
             mDateTime = null;
         }
@@ -229,10 +229,10 @@ public class Message {
     }
 
     /**
-     * @return <code>Date</code> object corresponding to <code>datetime</code> parameter in MAP
+     * @return <code>Instant</code> object corresponding to <code>datetime</code> parameter in MAP
      *     specification
      */
-    public Date getDateTime() {
+    public Instant getDateTime() {
         return mDateTime;
     }
 

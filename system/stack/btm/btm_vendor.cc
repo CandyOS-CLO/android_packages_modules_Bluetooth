@@ -14,6 +14,7 @@
 
 #include <base/logging.h>
 #include <bluetooth/log.h>
+#include <bluetooth/storage/btif_config.h>
 #include <include/hardware/bt_av.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -21,7 +22,6 @@
 
 #include "acl_api.h"
 #include "btconfigstore/bt_configstore.h"
-#include "btif/include/btif_config.h"
 #include "btm_int_types.h"
 #include "stack/acl/acl.h"
 #include "stack/acl/peer_packet_types.h"
@@ -242,7 +242,7 @@ bool BTM_GetRemoteQLLFeatures(uint16_t handle, uint8_t* features) {
   int idx;
   bool res = false;
 
-  tACL_CONN* p_acl;
+  BtmLink* p_acl;
 
   if (!BTM_QBCE_QLE_HCI_SUPPORTED(soc_add_on_features.as_array)) {
     log::info("QHS not support");
@@ -265,7 +265,7 @@ bool BTM_GetRemoteQLLFeatures(uint16_t handle, uint8_t* features) {
   log::info(": qll_features_state = {:x}", p_acl->qll_features_state);
 
   if (p_acl->qll_features_state != BTM_QLL_FEATURES_STATE_FEATURE_COMPLETE) {
-    BD_FEATURES value;
+    uint8_t value[BD_FEATURES_LEN];
     size_t length = sizeof(value);
 
     if (btif_config_get_bin(p_acl->link_spec.addrt.bda.ToString().c_str(), "QLL_FEATURES", value,
@@ -450,7 +450,7 @@ void btm_ble_qll_connection_complete(uint8_t* p) {
   uint16_t handle;
   uint8_t status, param[3] = {0}, *p_param = param;
   int idx;
-  tACL_CONN* p_acl;
+  BtmLink* p_acl;
 
   STREAM_TO_UINT8(status, p);
   STREAM_TO_UINT16(handle, p);
@@ -500,7 +500,7 @@ void btm_ble_read_remote_supported_qll_features_complete(uint8_t* p) {
   uint16_t handle;
   uint8_t status;
   int idx;
-  tACL_CONN* p_acl;
+  BtmLink* p_acl;
 
   STREAM_TO_UINT8(status, p);
   STREAM_TO_UINT16(handle, p);
@@ -596,7 +596,7 @@ void btm_acl_update_qcm_phy_state(uint8_t* p) {
   uint16_t handle;
   uint8_t status, qcm_phy_state;
   int idx;
-  tACL_CONN* p_acl;
+  BtmLink* p_acl;
 
   STREAM_TO_UINT8(status, p);
   STREAM_TO_UINT16(handle, p);
@@ -648,8 +648,8 @@ void btm_acl_update_qcm_phy_state(uint8_t* p) {
 bool BTM_IsQHSPhySupported(const RawAddress& bda, tBT_TRANSPORT transport) {
   bool qhs_phy = false;
   if (transport == BT_TRANSPORT_LE) {
-    tACL_CONN* p_acl = btm_acl_for_bda(bda, BT_TRANSPORT_LE);
-    if (p_acl == NULL) {
+    BtmLink* p_acl = btm_acl_for_bda(bda, BT_TRANSPORT_LE);
+    if (p_acl == nullptr) {
       log::error("invalid bda {}", bda.ToString());
       qhs_phy = false;
     } else {

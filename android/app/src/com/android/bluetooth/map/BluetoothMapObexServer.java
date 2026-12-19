@@ -525,7 +525,7 @@ public class BluetoothMapObexServer extends ServerRequestHandler {
                 // should not happen
             }
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
-        } catch (Exception e) {
+        } catch (IOException | ParseException | RuntimeException e) {
             Log.e(TAG, "Exception occurred while handling request", e);
             if (mIsAborted) {
                 return ResponseCodes.OBEX_HTTP_OK;
@@ -737,7 +737,7 @@ public class BluetoothMapObexServer extends ServerRequestHandler {
             } else {
                 return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w(TAG, "Exception:", e);
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
         } finally {
@@ -877,7 +877,7 @@ public class BluetoothMapObexServer extends ServerRequestHandler {
         notifyUpdateWakeLock();
         try {
             folderName = (String) request.getHeader(HeaderSet.NAME);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.e(TAG, "request headers error", e);
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
         }
@@ -1080,7 +1080,7 @@ public class BluetoothMapObexServer extends ServerRequestHandler {
         } catch (ParseException e) {
             Log.e(TAG, "Exception:", e);
             return ResponseCodes.OBEX_HTTP_PRECON_FAILED;
-        } catch (Exception e) {
+        } catch (IOException | RuntimeException e) {
             Log.e(TAG, "Exception occurred while handling request", e);
             if (mIsAborted) {
                 Log.d(TAG, "onGet Operation Aborted");
@@ -1844,7 +1844,7 @@ public class BluetoothMapObexServer extends ServerRequestHandler {
                 // should not happen
             }
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
-        } catch (Exception e) {
+        } catch (ParseException | RuntimeException e) {
             Log.e(TAG, "Exception occurred while handling request", e);
             if (mIsAborted) {
                 return ResponseCodes.OBEX_HTTP_OK;

@@ -45,7 +45,7 @@ using namespace bluetooth;
 /******************************************************************************/
 tSDP_CB sdp_cb;
 
-static void sdp_disconnect_cfm(uint16_t l2cap_cid, uint16_t result);
+static void sdp_disconnect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result);
 
 /*******************************************************************************
  *
@@ -61,7 +61,7 @@ static void sdp_disconnect_cfm(uint16_t l2cap_cid, uint16_t result);
 static void sdp_connect_ind(const RawAddress& bd_addr, uint16_t l2cap_cid, uint16_t /* psm */,
                             uint8_t /* l2cap_id */) {
   tCONN_CB* p_ccb = sdpu_allocate_ccb();
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("no spare CCB for peer:{} max:{} cid:{}", bd_addr,
               static_cast<size_t>(SDP_MAX_CONNECTIONS), l2cap_cid);
     sdpu_dump_all_ccb();
@@ -76,7 +76,7 @@ static void sdp_connect_ind(const RawAddress& bd_addr, uint16_t l2cap_cid, uint1
   p_ccb->connection_id = l2cap_cid;
 }
 
-static void sdp_on_l2cap_error(uint16_t l2cap_cid, uint16_t /* result */) {
+static void sdp_on_l2cap_error(uint16_t l2cap_cid, tL2CAP_CONN /* result */) {
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
   if (p_ccb == nullptr) {
     log::warn("SDP - Received l2cap error for unknown CID 0x{:x}", l2cap_cid);
@@ -100,7 +100,7 @@ static void sdp_on_l2cap_error(uint16_t l2cap_cid, uint16_t /* result */) {
 static void sdp_connect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result) {
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("SDP - Rcvd conn cnf for unknown CID 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
@@ -108,7 +108,7 @@ static void sdp_connect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result) {
 
   /* If the connection response contains success status, then */
   /* Transition to the next state and startup the timer.      */
-  if ((result == tL2CAP_CONN::L2CAP_CONN_OK) && (p_ccb->con_state == tSDP_STATE::CONN_SETUP)) {
+  if ((result == tL2CAP_CONN::OK) && (p_ccb->con_state == tSDP_STATE::CONN_SETUP)) {
     /* BUG FIX: Store the L2CAP CID for local-initiated connections */
     /* Without this, sdp_disconnect() will fail with connection_id=0 */
     p_ccb->connection_id = l2cap_cid;
@@ -132,7 +132,7 @@ static void sdp_connect_cfm(uint16_t l2cap_cid, tL2CAP_CONN result) {
 static void sdp_config_ind(uint16_t l2cap_cid, tL2CAP_CFG_INFO* p_cfg) {
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("SDP - Rcvd L2CAP cfg ind, unknown CID: 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
@@ -170,7 +170,7 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
 
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("SDP - Rcvd L2CAP cfg ind, unknown CID: 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
@@ -182,7 +182,7 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
     log::warn("SDP - Config complete but connection_id was 0, storing CID: 0x{:x}", l2cap_cid);
     p_ccb->connection_id = l2cap_cid;
   } else if (p_ccb->connection_id != l2cap_cid) {
-    log::error("SDP - CID mismatch! stored:0x{:x} vs received:0x{:x}", 
+    log::error("SDP - CID mismatch! stored:0x{:x} vs received:0x{:x}",
                p_ccb->connection_id, l2cap_cid);
   }
 
@@ -193,8 +193,10 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
     sdp_disc_connected(p_ccb);
   } else {
     /* Start inactivity timer */
-    if (p_ccb->sdp_conn_timer)
-        alarm_set_on_mloop(p_ccb->sdp_conn_timer, SDP_INACT_TIMEOUT_MS, sdp_conn_timer_timeout, p_ccb);
+    if (p_ccb->sdp_conn_timer) {
+      alarm_set_on_mloop(p_ccb->sdp_conn_timer, SDP_INACT_TIMEOUT_MS, sdp_conn_timer_timeout,
+                         p_ccb);
+    }
   }
 }
 
@@ -211,7 +213,7 @@ static void sdp_config_cfm(uint16_t l2cap_cid, uint16_t /* initiator */, tL2CAP_
 static void sdp_disconnect_ind(uint16_t l2cap_cid, bool ack_needed) {
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("SDP - Rcvd L2CAP disc, unknown CID: 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
@@ -254,7 +256,7 @@ static void sdp_disconnect_ind(uint16_t l2cap_cid, bool ack_needed) {
 static void sdp_data_ind(uint16_t l2cap_cid, BT_HDR* p_msg) {
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb != NULL) {
+  if (p_ccb != nullptr) {
     if (p_ccb->con_state == tSDP_STATE::CONNECTED) {
       if (p_ccb->con_flags & SDP_FLAGS_IS_ORIG) {
         sdp_disc_server_rsp(p_ccb, p_msg);
@@ -288,8 +290,8 @@ tCONN_CB* sdp_conn_originate(const RawAddress& bd_addr) {
 
   /* Allocate a new CCB. Return if none available. */
   tCONN_CB* p_ccb = sdpu_allocate_ccb();
-  if (p_ccb == NULL) {
-    return NULL;
+  if (p_ccb == nullptr) {
+    return nullptr;
   }
 
   log::verbose("SDP - Originate started for peer {}", bd_addr);
@@ -317,7 +319,7 @@ tCONN_CB* sdp_conn_originate(const RawAddress& bd_addr) {
   if (cid == 0) {
     log::warn("SDP - Originate failed for peer {}", bd_addr);
     sdpu_release_ccb(*p_ccb);
-    return NULL;
+    return nullptr;
   }
   p_ccb->connection_id = cid;
   return p_ccb;
@@ -378,7 +380,7 @@ void sdp_disconnect(tCONN_CB* p_ccb, tSDP_REASON reason) {
       if (!stack::l2cap::get_interface().L2CA_DisconnectReq(cid)) {
         log::warn("Unable to disconnect L2CAP cid:{}", cid);
         // A rejected request will not produce a close confirmation.
-        sdp_disconnect_cfm(cid, 0);
+        sdp_disconnect_cfm(cid, tL2CAP_CONN::OK);
       }
       return;
     } else {
@@ -429,10 +431,10 @@ void sdp_disconnect(tCONN_CB* p_ccb, tSDP_REASON reason) {
  * Returns          void
  *
  ******************************************************************************/
-static void sdp_disconnect_cfm(uint16_t l2cap_cid, uint16_t /* result */) {
+static void sdp_disconnect_cfm(uint16_t l2cap_cid, tL2CAP_CONN /* result */) {
   /* Find CCB based on CID */
   tCONN_CB* p_ccb = sdpu_find_ccb_by_cid(l2cap_cid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("SDP - Rcvd L2CAP disc cfm, unknown CID: 0x{:x}", l2cap_cid);
     sdpu_dump_all_ccb();
     return;
@@ -531,7 +533,7 @@ void sdp_free(void) {
   stack::l2cap::get_interface().L2CA_Deregister(BT_PSM_SDP);
   for (int i = 0; i < SDP_MAX_CONNECTIONS; i++) {
     alarm_free(sdp_cb.ccb[i].sdp_conn_timer);
-    sdp_cb.ccb[i].sdp_conn_timer = NULL;
+    sdp_cb.ccb[i].sdp_conn_timer = nullptr;
   }
   sdp_cb = {};
 }

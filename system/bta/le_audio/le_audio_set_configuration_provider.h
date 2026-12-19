@@ -39,6 +39,8 @@ public:
           const types::AudioSetConfiguration& set_configuration) const;
   virtual bool CheckQHSConfig(
           const types::AudioSetConfiguration& set_configuration) const;
+  virtual std::optional<types::LeAudioUpdateLatencySetting> GetUpdateLatencySetting(
+          const std::string& config_name) const;
 
 private:
   struct impl;

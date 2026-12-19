@@ -19,6 +19,8 @@ package android.bluetooth;
 import static android.Manifest.permission.BLUETOOTH_CONNECT;
 import static android.Manifest.permission.BLUETOOTH_PRIVILEGED;
 
+import static java.util.Objects.requireNonNullElseGet;
+
 import android.annotation.Hide;
 import android.annotation.IntDef;
 import android.annotation.NonNull;
@@ -30,7 +32,6 @@ import android.bluetooth.annotations.RequiresBluetoothConnectPermission;
 import android.compat.annotation.ChangeId;
 import android.compat.annotation.EnabledSince;
 import android.compat.annotation.UnsupportedAppUsage;
-import android.content.AttributionSource;
 import android.net.LocalSocket;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -199,8 +200,9 @@ public final class BluetoothSocket implements Closeable {
      * Starting with Android C (CINNAMON_BUN), RFCOMM Sockets will return -1 on EOF to be consistent
      * with IOStream documentation and with LE CoC sockets behavior
      */
+    @ChangeId
     @EnabledSince(targetSdkVersion = Build.VERSION_CODES.CINNAMON_BUN)
-    @ChangeId static final long MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT = 383671392L;
+    static final long MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT = 383671392L;
 
     /** prevents all native calls after destroyNative() */
     private volatile SocketState mSocketState;
@@ -296,11 +298,7 @@ public final class BluetoothSocket implements Closeable {
         if (VDBG) Log.d(TAG, "Creating new BluetoothSocket of type: " + type);
         mRemoteDevice = Optional.empty(); // Only when this is for BluetoothServerSocket
 
-        if (uuid != null) {
-            mUuid = uuid;
-        } else {
-            mUuid = new ParcelUuid(new UUID(0, 0));
-        }
+        mUuid = requireNonNullElseGet(uuid, () -> new ParcelUuid(new UUID(0, 0)));
         mAuth = auth;
         mAuthPitm = pitm;
         mMin16DigitPin = min16DigitPin;
@@ -519,7 +517,6 @@ public final class BluetoothSocket implements Closeable {
         return as;
     }
 
-    @Hide
     @Override
     @SuppressWarnings("Finalize") // TODO(b/314811467)
     protected void finalize() throws Throwable {
@@ -659,7 +656,7 @@ public final class BluetoothSocket implements Closeable {
                                 mUuid,
                                 mPort,
                                 getSecurityFlags(),
-                                AttributionSource.myAttributionSource());
+                                mAdapter.getAttributionSource());
             } else {
                 mPfd =
                         socketManager.connectSocketWithOffload(
@@ -673,7 +670,7 @@ public final class BluetoothSocket implements Closeable {
                                 mHubId,
                                 mEndpointId,
                                 mMaximumPacketSize,
-                                AttributionSource.myAttributionSource());
+                                mAdapter.getAttributionSource());
             }
 
             synchronized (this) {
@@ -762,11 +759,10 @@ public final class BluetoothSocket implements Closeable {
 
                 Log.d(TAG, methodName + "(), Create LocalSocket");
                 mSocket = new LocalSocket(fd);
-                Log.d(TAG, methodName + "(), new LocalSocket.getInputStream()");
                 mSocketIS = mSocket.getInputStream();
                 mSocketOS = mSocket.getOutputStream();
             }
-            Log.d(TAG, methodName + "(), readInt mSocketIS: " + mSocketIS);
+            Log.v(TAG, methodName + "(), readInt mSocketIS: " + mSocketIS);
             int channel = readInt(mSocketIS);
             synchronized (this) {
                 if (mSocketState == SocketState.INIT) {
@@ -774,10 +770,7 @@ public final class BluetoothSocket implements Closeable {
                 }
             }
             Log.d(TAG, methodName + "(): channel=" + channel + ", mPort=" + mPort);
-            if (mPort <= -1
-                    || (isOffload ? Flags.fixedPsmForOffloadSocket() : Flags.lecocWithFixedPsm())) {
-                mPort = channel;
-            }
+            mPort = channel;
             return 0;
         } catch (IOException e) {
             if (mPfd != null) {
@@ -820,7 +813,7 @@ public final class BluetoothSocket implements Closeable {
                             mUuid,
                             mPort,
                             getSecurityFlags(),
-                            AttributionSource.myAttributionSource());
+                            mAdapter.getAttributionSource());
         } catch (RemoteException e) {
             Log.e(TAG, e.toString() + "\n" + Log.getStackTraceString(new Throwable()));
             return -1;
@@ -863,7 +856,7 @@ public final class BluetoothSocket implements Closeable {
                             mHubId,
                             mEndpointId,
                             mMaximumPacketSize,
-                            AttributionSource.myAttributionSource());
+                            mAdapter.getAttributionSource());
         } catch (RemoteException e) {
             Log.e(TAG, e.toString() + "\n" + Log.getStackTraceString(new Throwable()));
             return -1;
@@ -956,12 +949,18 @@ public final class BluetoothSocket implements Closeable {
             ret = bytesToRead;
         } else {
             if (VDBG) Log.v(TAG, "default: read(): offset: " + offset + " length:" + length);
+            if (CompatChanges.isChangeEnabled(MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT)
+                    && SdkLevel.isAtLeastC()) {
+                if (mSocketState == SocketState.CLOSED) {
+                    Log.w(TAG, "Rfcomm socket read called on closed socket");
+                    throw new IOException("Rfcomm socket read called on closed socket");
+                }
+            }
             ret = mSocketIS.read(b, offset, length);
         }
         if (ret < 0) {
             mSocketState = SocketState.CLOSED;
-            if (Flags.makeSocketReadBehaviorConsistent()
-                    && CompatChanges.isChangeEnabled(MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT)
+            if (CompatChanges.isChangeEnabled(MAKE_SOCKET_READ_BEHAVIOR_CONSISTENT)
                     && SdkLevel.isAtLeastC()) {
                 if (DBG) Log.d(TAG, "read(): EOF, returning -1");
                 return -1;
@@ -973,13 +972,18 @@ public final class BluetoothSocket implements Closeable {
     }
 
     /*package*/ int write(byte[] b, int offset, int length) throws IOException {
-
         // TODO: Since bindings can exist between the SDU size and the
         //      protocol, we might need to throw an exception instead of just
         //      splitting the write into multiple smaller writes.
         //      Rfcomm uses dynamic allocation, and should not have any bindings
         //      to the actual message length.
         if ((mType == TYPE_L2CAP) || (mType == TYPE_LE)) {
+            if (Flags.ignoreZeroByteWritesToL2cap() && length == 0) {
+                Log.w(TAG, "write(): Ignoring write with zero length");
+                // As L2CAP sockets are of SOCK_SEQPACKET type, we should not send packets of zero
+                // length, which end up treated as EOF by the other side.
+                return 0;
+            }
             if (length <= mMaxTxPacketSize) {
                 mSocketOS.write(b, offset, length);
             } else {
@@ -1010,9 +1014,16 @@ public final class BluetoothSocket implements Closeable {
 
     @Override
     public void close() throws IOException {
-        if (mSocketState == SocketState.CLOSED) {
-            Log.v(TAG, "close() " + this + ": Already closed");
-            return;
+        if (!Flags.fixResourceLeakInSocketClose()) {
+            if (mSocketState == SocketState.CLOSED) {
+                Log.v(TAG, "close() " + this + ": Already closed and cleaned up");
+                return;
+            }
+        } else {
+            if (mSocketState == SocketState.CLOSED && mSocket == null && mPfd == null) {
+                Log.v(TAG, "close() " + this + ": Already closed and cleaned up");
+                return;
+            }
         }
         Log.d(
                 TAG,
@@ -1023,8 +1034,14 @@ public final class BluetoothSocket implements Closeable {
                         + (" mSocket=" + mSocket)
                         + (" mSocketState=" + mSocketState));
         synchronized (this) {
-            if (mSocketState == SocketState.CLOSED) {
-                return;
+            if (!Flags.fixResourceLeakInSocketClose()) {
+                if (mSocketState == SocketState.CLOSED) {
+                    return;
+                }
+            } else {
+                if (mSocketState == SocketState.CLOSED && mSocket == null && mPfd == null) {
+                    return;
+                }
             }
             mSocketState = SocketState.CLOSED;
             if (mSocket != null) {
@@ -1125,11 +1142,11 @@ public final class BluetoothSocket implements Closeable {
                 throw new IOException("Bluetooth is off");
             }
 
-            if (DBG) Log.d(TAG, "requestMaximumTxDataLength");
+            if (VDBG) Log.d(TAG, "requestMaximumTxDataLength");
             IBluetoothSocketManager socketManager = bluetoothProxy.getSocketManager();
             if (socketManager == null) throw new IOException("bt get socket manager failed");
             socketManager.requestMaximumTxDataLength(
-                    mRemoteDevice.get(), AttributionSource.myAttributionSource());
+                    mRemoteDevice.get(), mAdapter.getAttributionSource());
         } catch (RemoteException e) {
             Log.e(TAG, e.toString() + "\n" + Log.getStackTraceString(new Throwable()));
             throw new IOException("unable to send RPC: " + e.getMessage());
@@ -1144,7 +1161,6 @@ public final class BluetoothSocket implements Closeable {
      * @throws BluetoothSocketException If the socket is not connected or an error occurs while
      *     retrieving the socket ID.
      */
-    @Hide
     @SystemApi
     @RequiresNoPermission
     public long getSocketId() throws IOException {
@@ -1199,9 +1215,7 @@ public final class BluetoothSocket implements Closeable {
         bb.putShort((short) SOCK_ACCEPT_SIGNAL_SIZE);
         bb.putShort((short) (isAccepting ? 1 : 0));
         os.write(sig, 0, SOCK_ACCEPT_SIGNAL_SIZE);
-        if (Flags.flushSocketAcceptSignal()) {
-            os.flush();
-        }
+        os.flush();
     }
 
     private String waitSocketSignal(InputStream is) throws IOException {

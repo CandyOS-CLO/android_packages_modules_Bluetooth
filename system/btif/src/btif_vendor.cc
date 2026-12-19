@@ -83,14 +83,13 @@
 #include <base/callback.h>
 #include <base/location.h>
 #include <bluetooth/log.h>
-#include <cutils/properties.h>
+#include <bluetooth/sysprop.h>
 
 #include "btif_api.h"
 #include "btif_common.h"
 #include "btif_vendor.h"
 #include "osi/include/allocator.h"
 #include "osi/include/osi.h"
-#include "osi/include/properties.h"
 #include "stack/btm/internal/btm_api.h"
 #include "stack/include/btm_client_interface.h"
 #if TEST_APP_INTERFACE == TRUE
@@ -110,7 +109,6 @@ using namespace bluetooth::hci;
 using namespace bluetooth::os;
 
 extern bool interface_ready(void);
-#define SOC_NAME_MAX_SIZE 15
 
 extern const btl2cap_interface_t* btif_l2cap_get_interface(void);
 extern const btgatt_test_interface_t* btif_gatt_test_get_interface(void);
@@ -135,13 +133,12 @@ btvendor_callbacks_t* bt_vendor_callbacks = NULL;
 *******************************************************************************/
 static bt_status_t init(btvendor_callbacks_t* callbacks) {
   bt_vendor_callbacks = callbacks;
-  char socName[SOC_NAME_MAX_SIZE];
-  osi_property_get("persist.vendor.qcom.bluetooth.soc", socName, "");
-  if (!strcmp(socName, "cherokee")) {
+  auto soc_name = bluetooth::os::GetSystemProperty("persist.vendor.qcom.bluetooth.soc");
+  if (soc_name == "cherokee") {
     // when socName is Cherokee
-    osi_property_set("persist.bluetooth.asha.enabled", "false");
+    bluetooth::os::SetSystemProperty("persist.bluetooth.asha.enabled", "false");
   } else {
-    osi_property_set("persist.bluetooth.asha.enabled", "true");
+    bluetooth::os::SetSystemProperty("persist.bluetooth.asha.enabled", "true");
   }
   log::info("init done");
   return BT_STATUS_SUCCESS;
@@ -224,14 +221,12 @@ static void le_set_data_length_wrapper(uint16_t handle,
   log::info("Sent btsnd_hcic_le_set_hdt_default_parameters command from wrapper.");
 }
 
-static void le_read_maximum_data_length_v2_complete_handler(CommandCompleteView view) {
+static void le_read_maximum_data_length_v2_complete_handler(const CommandCompleteView& view) {
   log::warn("Received command complete for LeReadMaximumDataLengthV2");
-  auto le_maximum_data_length_v2_ = bluetooth::shim::GetController()->GetLeMaximumDataLengthV2();
   auto complete_view = LeReadMaximumDataLengthV2CompleteView::Create(view);
   if (complete_view.IsValid()) {
     log::info("LeReadMaximumDataLengthV2Builder command complete. Status: {}",
               ErrorCodeText(complete_view.GetStatus()));
-    bluetooth::shim::GetController()->GetLeMaximumDataLengthV2() = complete_view.GetLeMaximumDataLengthV2();
   } else {
     log::error("LeReadMaximumDataLengthV2Builder command complete, but view is invalid.");
   }

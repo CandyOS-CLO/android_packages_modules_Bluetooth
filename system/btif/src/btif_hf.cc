@@ -29,11 +29,11 @@
 
 #include "btif/include/btif_hf.h"
 
-#include <android_bluetooth_sysprop.h>
 #include <base/functional/bind.h>
 #include <bluetooth/log.h>
 #include <bluetooth/metrics/bluetooth_event.h>
 #include <bluetooth/metrics/os_metrics.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
 #include <com_android_bluetooth_flags.h>
 #include <frameworks/proto_logging/stats/enums/bluetooth/enums.pb.h>
@@ -92,8 +92,7 @@ namespace bluetooth::headset {
 #endif
 
 #ifndef BTIF_HF_SERVICE_NAMES
-#define BTIF_HF_SERVICE_NAMES \
-  { BTIF_HSAG_SERVICE_NAME, BTIF_HFAG_SERVICE_NAME }
+#define BTIF_HF_SERVICE_NAMES {BTIF_HSAG_SERVICE_NAME, BTIF_HFAG_SERVICE_NAME}
 #endif
 
 static uint32_t get_hf_features();
@@ -451,10 +450,8 @@ static void btif_hf_upstreams_evt(uint16_t event, char* p_param) {
 
           break;
         }
-        log::info(
-                "No other active connection found for {}. Processing "
-                "failure event.",
-                current_bda);
+        log::info("No other active connection found for {}. Processing failure event.",
+                  current_bda);
       }
 
       bt_hf_callbacks->ConnectionStateCallback(BTHF_CONNECTION_STATE_CONNECTING,
@@ -573,10 +570,8 @@ static void btif_hf_upstreams_evt(uint16_t event, char* p_param) {
       }
       break;
     case BTA_AG_CLOSE_EVT: {
-      log::debug(
-              "SLC and RFCOMM both disconnected event:{} idx:{} "
-              "btif_hf_cb.handle:{}",
-              dump_hf_event(event), idx, btif_hf_cb[idx].handle);
+      log::debug("SLC and RFCOMM both disconnected event:{} idx:{} btif_hf_cb.handle:{}",
+                 dump_hf_event(event), idx, btif_hf_cb[idx].handle);
       RawAddress connected_bda = btif_hf_cb[idx].connected_bda;
       bt_hf_callbacks->ConnectionStateCallback(BTHF_CONNECTION_STATE_DISCONNECTING, connected_bda,
                                                BTA_AG_SUCCESS);
@@ -592,9 +587,8 @@ static void btif_hf_upstreams_evt(uint16_t event, char* p_param) {
         log::error("failed to setup SLC for {}", connected_bda);
         bluetooth::metrics::Counter(bluetooth::metrics::CounterKey::HFP_SLC_SETUP_FAILED);
         btif_queue_advance();
-        bluetooth::metrics::LogMetricHfpSlcFail(p_data->open.bd_addr);
-        DEVICE_IOT_CONFIG_ADDR_INT_ADD_ONE(btif_hf_cb[idx].connected_bda,
-                                           IOT_CONF_KEY_HFP_SLC_CONN_FAIL_COUNT);
+        bluetooth::metrics::LogMetricHfpSlcFail(connected_bda);
+        DEVICE_IOT_CONFIG_ADDR_INT_ADD_ONE(connected_bda, IOT_CONF_KEY_HFP_SLC_CONN_FAIL_COUNT);
       }
       break;
     }
@@ -641,7 +635,7 @@ static void btif_hf_upstreams_evt(uint16_t event, char* p_param) {
 
     case BTA_AG_SPK_EVT:
     case BTA_AG_MIC_EVT:
-      log::debug("BTA auto-responds, silently discard event:{}", dump_hf_event(event));
+      log::debug("Mic event:{}", dump_hf_event(event));
       bt_hf_callbacks->VolumeControlCallback(
               (event == BTA_AG_SPK_EVT) ? BTHF_VOLUME_TYPE_SPK : BTHF_VOLUME_TYPE_MIC,
               p_data->val.num, btif_hf_cb[idx].connected_bda);
@@ -879,11 +873,10 @@ static void bte_hf_evt(tBTA_AG_EVT event, tBTA_AG* p_data) {
     param_len = sizeof(tBTA_AG_OPEN);
   } else if (BTA_AG_CONN_EVT == event) {
     param_len = sizeof(tBTA_AG_CONN);
-  } else if ((BTA_AG_AUDIO_OPEN_EVT == event) ||
-             (BTA_AG_AUDIO_CLOSE_EVT == event)) {
-    param_len = sizeof(tBTA_AG_HDR);
   } else if (BTA_AG_CLOSE_EVT == event) {
     param_len = sizeof(tBTA_AG_CLOSE);
+  } else if ((BTA_AG_AUDIO_OPEN_EVT == event) || (BTA_AG_AUDIO_CLOSE_EVT == event)) {
+    param_len = sizeof(tBTA_AG_HDR);
   } else if (p_data) {
     param_len = sizeof(tBTA_AG_VAL);
   }
@@ -999,6 +992,8 @@ public:
     static Interface* instance = new HeadsetInterface();
     return instance;
   }
+
+private:
   BtStatus Init(Callbacks* callbacks, int max_hf_clients, bool inband_ringing_enabled) override;
   BtStatus Connect(RawAddress bd_addr) override;
   BtStatus Disconnect(const RawAddress bd_addr) override;
@@ -1031,6 +1026,7 @@ public:
   BtStatus SetScoAllowed(bool value) override;
   BtStatus SendBsir(bool value, const RawAddress bd_addr) override;
   BtStatus SetActiveDevice(RawAddress active_device_addr) override;
+  BtStatus SilenceRinger(const RawAddress bd_addr) override;
   BtStatus SetIsScoManagedByAudio(bool value) override;
   BtStatus DebugDump() override;
 };
@@ -1433,8 +1429,7 @@ BtStatus HeadsetInterface::PhoneStateChange(int num_active, int num_held,
     // HFP spec does not handle cases when a call is being disconnected.
     // Since DISCONNECTED state must lead to IDLE state, ignoring it here.s
     log::info(
-            "Ignore call state change to DISCONNECTED, idx={}, addr={}, "
-            "num_active={}, num_held={}",
+            "Ignore call state change to DISCONNECTED, idx={}, addr={}, num_active={}, num_held={}",
             idx, bd_addr, num_active, num_held);
     return BtifStatus();
   }
@@ -1692,7 +1687,7 @@ BtStatus HeadsetInterface::EnableSwb(bthf_swb_codec_t /*swb_codec*/, bool enable
 }
 
 void HeadsetInterface::Cleanup() {
-  log::verbose("");
+  log::verbose("cleanup");
 
   btif_queue_cleanup(UUID_SERVCLASS_AG_HANDSFREE);
 
@@ -1770,6 +1765,17 @@ BtStatus HeadsetInterface::SetIsScoManagedByAudio(bool value) {
   CHECK_BTHF_INIT();
   isScoManagedByAudio = value;
   BTA_AgSetIsScoManagedByAudio(value);
+  return BtifStatus();
+}
+
+BtStatus HeadsetInterface::SilenceRinger(const RawAddress bd_addr) {
+  CHECK_BTHF_INIT();
+  int idx = btif_hf_idx_by_bdaddr(bd_addr);
+  if (idx < 0 || idx >= BTA_AG_MAX_NUM_CLIENTS) {
+    log::warn("Invalid index {} for {}", idx, bd_addr);
+    return BtifStatus(PARM_INVALID);
+  }
+  BTA_AgSilenceRinger(btif_hf_cb[idx].handle);
   return BtifStatus();
 }
 

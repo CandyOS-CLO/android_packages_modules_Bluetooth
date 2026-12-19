@@ -26,7 +26,6 @@ import android.os.Looper;
 import android.util.Log;
 
 import com.android.bluetooth.R;
-import com.android.bluetooth.Utils;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -368,7 +367,11 @@ class MediaBrowserWrapper {
 
             for (MediaItem item : children) {
                 if (item.isBrowsable()) {
-                    String title = item.getDescription().getTitle().toString();
+                    // Avoid calling getString if not necessary.
+                    String title = "";
+                    if (item.getDescription().getTitle() != null) {
+                        title = item.getDescription().getTitle().toString();
+                    }
                     if (title.isEmpty()) {
                         title = mContext.getString(R.string.not_provided);
                     }
@@ -398,7 +401,8 @@ class MediaBrowserWrapper {
              * To avoid that, add an empty folder for AVRCP/TG/MCN/CB/BI-02-C.
              * Also, in IXIT, put this as TSPX_empty_folder - "\Songs"
              */
-            if (Utils.isPtsTestModeAddEmptyFolder() && browsableContent.size() == 3) {
+            if (com.android.bluetooth.Util.isPtsTestModeAddEmptyFolder()
+                    && browsableContent.size() == 3) {
                 Folder f = new Folder("dummyID", false, "Songs",
                         (int) MediaDescription.BT_FOLDER_TYPE_MIXED);
                 browsableContent.add(new ListItem(f));

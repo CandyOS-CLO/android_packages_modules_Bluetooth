@@ -20,6 +20,7 @@
 
 #include <android/binder_manager.h>
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <com_android_bluetooth_flags.h>
 
 #include <memory>
@@ -30,7 +31,6 @@
 
 #include "bta/ag/bta_ag_int.h"
 #include "stack/include/main_thread.h"
-#include "osi/include/properties.h"
 
 const uint8_t kFetchAudioProviderRetryNumber = 3;
 
@@ -58,7 +58,10 @@ BluetoothAudioClientInterface::~BluetoothAudioClientInterface() {
   }
 }
 
-bool BluetoothAudioClientInterface::IsValid() const { return provider_ != nullptr; }
+bool BluetoothAudioClientInterface::IsValid() const {
+  std::lock_guard<std::mutex> guard(internal_mutex_);
+  return provider_ != nullptr;
+}
 
 bool BluetoothAudioClientInterface::is_aidl_available() {
   return AServiceManager_isDeclared(kDefaultAudioProviderFactoryInterface.c_str());
@@ -165,6 +168,7 @@ void BluetoothAudioClientInterface::FetchAudioProvider() {
     log::error("aidl is not supported on this platform.");
     return;
   }
+  std::lock_guard<std::mutex> guard(internal_mutex_);
   if (provider_ != nullptr) {
     log::warn("refetch");
   }
@@ -181,7 +185,8 @@ void BluetoothAudioClientInterface::FetchAudioProvider() {
     }
 
     bool is_a2dp_offload_codec_extensibility_enabled_ =
-      osi_property_get_bool("persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", false);
+      bluetooth::os::GetSystemPropertyBool(
+              "persist.vendor.qcom.bluetooth.a2dp_offload_codec_extensibility", false);
     if (is_a2dp_offload_codec_extensibility_enabled_) {
       std::optional<IBluetoothAudioProviderFactory::ProviderInfo> provider_info = {};
       auto aidl_retval = provider_factory->getProviderInfo(transport_->GetSessionType(), &provider_info);
@@ -528,16 +533,15 @@ size_t BluetoothAudioClientInterface::ReadAudioDataExact(uint8_t* buf, size_t le
 }
 
 size_t BluetoothAudioClientInterface::ReadAudioData(uint8_t* p_buf, size_t len) {
-  if (!IsValid()) {
-    log::error("BluetoothAudioHal is not valid");
-    return 0;
-  }
-
   if (p_buf == nullptr || len == 0) {
     return 0;
   }
 
   std::lock_guard<std::mutex> guard(internal_mutex_);
+  if (provider_ == nullptr) {
+    log::error("BluetoothAudioHal is not valid");
+    return 0;
+  }
 
   for (int n = 0; n < 10; n++) {
     if (n > 0) {
@@ -556,6 +560,8 @@ size_t BluetoothAudioClientInterface::ReadAudioData(uint8_t* p_buf, size_t len) 
 }
 
 void BluetoothAudioClientInterface::FlushAudioData() {
+  std::lock_guard<std::mutex> guard(internal_mutex_);
+
   // Clear the FMQ buffer.
   fmq_buffer_size_ = 0;
 

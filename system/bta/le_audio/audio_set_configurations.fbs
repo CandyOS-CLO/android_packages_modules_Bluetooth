@@ -63,6 +63,13 @@ enum CodecSpecificVendorMetadataLtvTypes : byte {
     QCOM_LC3_LE_SUPPORTED_FEATURES = 0x10,
     QCOM_APTX_LE_SUPPORTED_FEATURES = 0x11,
 }
+enum ConfigChangeConditionFlags : uint {
+    WITH_TRANSPORT_LATENCY_CHANGE = 0x0001,
+    WITH_CONFIG_PARAMETERS_CHANGE = 0x0002,
+    WITH_CODEC_TYPE_CHANGE = 0x0004,
+    WITH_CIS_DIRECTIONS_CHANGE = 0x0008,
+    WITH_PHY_CHANGE = 0x0010,
+}
 table AudioSetSubConfiguration {
     ase_channel_cnt: ubyte;
     ase_cnt: ubyte;
@@ -71,6 +78,8 @@ table AudioSetSubConfiguration {
     iso_interval: ushort;
     codec_id : CodecId (required);
     codec_configuration: [CodecSpecificConfiguration] (required);
+    // TODO(b/528221927): Move max_sdu_for_abr to QosConfiguration.
+    max_sdu_for_abr: [ushort];
 }
 table CodecConfiguration {
     name: string (key, required);
@@ -82,6 +91,16 @@ table QosConfiguration {
     retransmission_number: ubyte;
     max_transport_latency : ushort;
 }
+table SuggestedLatencyRule {
+    suggested_latency_ms: int;
+    /// Bitmask of `ConfigChangeConditionFlags`
+    config_change_condition_bitmask: uint;
+}
+table LeAudioUpdateLatencySetting {
+    name: string (key, required);
+    default_suggested_latency_ms: int;
+    suggested_latency_rules: [SuggestedLatencyRule];
+}
 /// Each set configration can contain multiple logical subconfigurations, which
 /// all must be configurable with the current set of audio devices. For example,
 /// one can define multiple output stream configurations with different
@@ -91,6 +110,7 @@ table AudioSetConfiguration {
     codec_config_name: string (required);
     qos_config_name: [string] (required);
     codec_metadata_name: [string];
+    latency_setting_name: string;
 }
 table CodecSpecifcMetadata {
     name: string (key, required);
@@ -104,5 +124,11 @@ table AudioSetConfigurations {
     codec_configurations: [CodecConfiguration] (required);
     qos_configurations: [QosConfiguration] (required);
     codec_specific_metadata: [CodecSpecifcMetadata] (required);
+    /// Predefined latency settings:
+    ///   Latency_One_TwoChan,
+    ///   Latency_One_OneChan,
+    ///   Latency_Two_OneChan,
+    ///   Latency_Two_TwoChan
+    latency_settings: [LeAudioUpdateLatencySetting];
 }
 root_type AudioSetConfigurations;

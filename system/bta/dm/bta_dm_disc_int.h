@@ -63,7 +63,6 @@ typedef struct {
   std::vector<bluetooth::Uuid> gatt_uuids;
   tBTA_STATUS result;
   tHCI_STATUS hci_status;
-  BD_NAME bd_name; /* Name of peer device. */
 } tBTA_DM_SVC_RES;
 
 /* data type for BTA_DM_API_DISCOVER_EVT */
@@ -100,7 +99,7 @@ typedef struct {
 
 typedef struct {
   service_discovery_callbacks service_search_cbacks;
-  tGATT_IF client_if;
+  AppId app_id;
   std::queue<tBTA_DM_API_DISCOVER> pending_discovery_queue;
 
   RawAddress peer_bdaddr;
@@ -115,9 +114,6 @@ typedef struct {
   tCONN_ID conn_id;
   alarm_t* gatt_close_timer;    /* GATT channel close delay timer */
   RawAddress pending_close_bda; /* pending GATT channel remote device address */
-  /* Fields to handle GATT client registration race condition */
-  bool gatt_registration_pending;
-  std::queue<RawAddress> pending_gatt_discoveries;  
 } tBTA_DM_SERVICE_DISCOVERY_CB;
 
 void bta_dm_disc_override_sdp_performer_for_testing(

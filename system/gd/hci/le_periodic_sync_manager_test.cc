@@ -32,8 +32,6 @@
 #include "hci/le_scanning_manager_mock.h"
 #include "os/handler.h"
 
-#define TEST_BT com::android::bluetooth::flags
-
 using namespace std::chrono_literals;
 
 using testing::_;
@@ -54,7 +52,7 @@ class TestLeScanningInterface : public LeScanningInterface {
 public:
   void EnqueueCommand(
           std::unique_ptr<LeScanningCommandBuilder> command,
-          common::ContextualOnceCallback<void(CommandCompleteView)> on_complete) override {
+          common::ContextualOnceCallback<void(const CommandCompleteView&)> on_complete) override {
     std::lock_guard<std::mutex> lock(mutex_);
     command_queue_.push(std::move(command));
     command_complete_callbacks.push_back(std::move(on_complete));
@@ -65,8 +63,9 @@ public:
     }
   }
 
-  void EnqueueCommand(std::unique_ptr<LeScanningCommandBuilder> command,
-                      common::ContextualOnceCallback<void(CommandStatusView)> on_status) override {
+  void EnqueueCommand(
+          std::unique_ptr<LeScanningCommandBuilder> command,
+          common::ContextualOnceCallback<void(const CommandStatusView&)> on_status) override {
     command_queue_.push(std::move(command));
     command_status_callbacks.push_back(std::move(on_status));
     if (command_promise_ != nullptr) {
@@ -76,9 +75,10 @@ public:
     }
   }
 
-  void EnqueueCommand(std::unique_ptr<LeScanningCommandBuilder> /* command */,
-                      common::ContextualOnceCallback<void(
-                              CommandStatusOrCompleteView)> /* on_status_or_complete */) override {
+  void EnqueueCommand(
+          std::unique_ptr<LeScanningCommandBuilder> /* command */,
+          common::ContextualOnceCallback<
+                  void(const CommandStatusOrCompleteView&)> /* on_status_or_complete */) override {
     FAIL();
   }
 
@@ -106,7 +106,7 @@ public:
         command_promise_.reset();
       }
     } else if (command_future_ != nullptr) {
-      auto result = command_future_->wait_for(std::chrono::milliseconds(1000));
+      auto result = command_future_->wait_for(1000ms);
       EXPECT_NE(std::future_status::timeout, result);
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -137,8 +137,10 @@ public:
   }
 
 private:
-  std::list<common::ContextualOnceCallback<void(CommandCompleteView)>> command_complete_callbacks;
-  std::list<common::ContextualOnceCallback<void(CommandStatusView)>> command_status_callbacks;
+  std::list<common::ContextualOnceCallback<void(const CommandCompleteView&)>>
+          command_complete_callbacks;
+  std::list<common::ContextualOnceCallback<void(const CommandStatusView&)>>
+          command_status_callbacks;
   std::queue<std::unique_ptr<CommandBuilder>> command_queue_;
   std::unique_ptr<std::promise<void>> command_promise_;
   std::unique_ptr<std::future<void>> command_future_;
@@ -161,7 +163,7 @@ protected:
     periodic_sync_manager_ = nullptr;
     delete test_le_scanning_interface_;
     test_le_scanning_interface_ = nullptr;
-    handler_->Clear();
+    handler_->ClearAndWaitUntilStopped();
     delete handler_;
     handler_ = nullptr;
     delete thread_;
@@ -204,11 +206,11 @@ protected:
     MOCK_METHOD(void, OnTrackAdvFoundLost,
                 (bluetooth::hci::AdvertisingFilterOnFoundOnLostInfo on_found_on_lost_info),
                 (override));
-    MOCK_METHOD(void, OnBatchScanReports,
-                (int client_if, int status, int report_format, int num_records,
+    MOCK_METHOD((void), OnBatchScanReports,
+                (int app_id, int status, int report_format, int num_records,
                  std::vector<uint8_t> data),
                 (override));
-    MOCK_METHOD(void, OnBatchScanThresholdCrossed, (int client_if), (override));
+    MOCK_METHOD((void), OnBatchScanThresholdCrossed, (int app_id), (override));
     MOCK_METHOD(void, OnTimeout, (), (override));
     MOCK_METHOD(void, OnFilterEnable, (Enable enable, uint8_t status), (override));
     MOCK_METHOD(void, OnFilterParamSetup,

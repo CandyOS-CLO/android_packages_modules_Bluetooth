@@ -138,28 +138,32 @@ constexpr int64_t kLdacQualityAbr = 1003;
 // Constant-bitrate modes: min == max, sample-rate dependent value.
 TEST(A2dpLdacBitRateRangeTest, ConstantBitrateHighQuality) {
   // 44100 / 88200 select the lower ceiling; any other rate uses the higher one.
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 44100).min_bitrate, 909000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 44100).max_bitrate, 909000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 88200).max_bitrate, 909000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 48000).min_bitrate, 990000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 48000).max_bitrate, 990000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 96000).max_bitrate, 990000);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 44100),
+            (A2dpBitrateRange{909000, 909000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 88200),
+            (A2dpBitrateRange{909000, 909000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 48000),
+            (A2dpBitrateRange{990000, 990000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityHigh, 96000),
+            (A2dpBitrateRange{990000, 990000}));
 }
 
 TEST(A2dpLdacBitRateRangeTest, ConstantBitrateMidQuality) {
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 44100).min_bitrate, 606000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 44100).max_bitrate, 606000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 88200).max_bitrate, 606000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 48000).min_bitrate, 660000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 48000).max_bitrate, 660000);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 44100),
+            (A2dpBitrateRange{606000, 606000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 88200),
+            (A2dpBitrateRange{606000, 606000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityMid, 48000),
+            (A2dpBitrateRange{660000, 660000}));
 }
 
 TEST(A2dpLdacBitRateRangeTest, ConstantBitrateLowQuality) {
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 44100).min_bitrate, 303000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 44100).max_bitrate, 303000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 88200).max_bitrate, 303000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 48000).min_bitrate, 330000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 48000).max_bitrate, 330000);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 44100),
+            (A2dpBitrateRange{303000, 303000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 88200),
+            (A2dpBitrateRange{303000, 303000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityLow, 48000),
+            (A2dpBitrateRange{330000, 330000}));
 }
 
 // For every constant-bitrate mode the AIDL contract requires min == max.
@@ -191,17 +195,14 @@ INSTANTIATE_TEST_SUITE_P(A2dpLdacBitRateRangeTest, A2dpLdacAbrSampleRateTest,
                          ::testing::Values(44100, 48000, 88200, 96000));
 
 TEST(A2dpLdacBitRateRangeTest, AbrRateAwareRangeExactValues) {
-  auto low_rate = A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 44100);
-  EXPECT_EQ(low_rate.min_bitrate, 303000);
-  EXPECT_EQ(low_rate.max_bitrate, 909000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 88200).min_bitrate, 303000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 88200).max_bitrate, 909000);
-
-  auto high_rate = A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 48000);
-  EXPECT_EQ(high_rate.min_bitrate, 330000);
-  EXPECT_EQ(high_rate.max_bitrate, 990000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 96000).min_bitrate, 330000);
-  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 96000).max_bitrate, 990000);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 44100),
+            (A2dpBitrateRange{303000, 909000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 88200),
+            (A2dpBitrateRange{303000, 909000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 48000),
+            (A2dpBitrateRange{330000, 990000}));
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(kLdacQualityAbr, 96000),
+            (A2dpBitrateRange{330000, 990000}));
 }
 
 // codec_specific_1 == 0 means the quality mode is unset ("don't care"). The
@@ -210,9 +211,7 @@ TEST(A2dpLdacBitRateRangeTest, AbrRateAwareRangeExactValues) {
 // must not treat 0 as "mode 0 == HIGH" via the %10 mapping below; it returns
 // the undefined {0, 0} range so the audio HAL is not given a bitrate hint.
 TEST(A2dpLdacBitRateRangeTest, UnsetModeReturnsUndefinedRange) {
-  auto range = A2DP_VendorGetBitRateRangeLdac(0, 44100);
-  EXPECT_EQ(range.min_bitrate, 0);
-  EXPECT_EQ(range.max_bitrate, 0);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(0, 44100), (A2dpBitrateRange{0, 0}));
 }
 
 // codec_specific_1 values outside 100x (but nonzero) still resolve through the
@@ -223,9 +222,7 @@ class A2dpLdacUnmappedModeTest : public ::testing::TestWithParam<int64_t> {};
 
 TEST_P(A2dpLdacUnmappedModeTest, NonzeroUnmappedModeUsesAbrRange) {
   int64_t mode = GetParam();
-  auto range = A2DP_VendorGetBitRateRangeLdac(mode, 44100);
-  EXPECT_EQ(range.min_bitrate, 303000);
-  EXPECT_EQ(range.max_bitrate, 909000);
+  EXPECT_EQ(A2DP_VendorGetBitRateRangeLdac(mode, 44100), (A2dpBitrateRange{303000, 909000}));
 }
 
 INSTANTIATE_TEST_SUITE_P(A2dpLdacBitRateRangeTest, A2dpLdacUnmappedModeTest,

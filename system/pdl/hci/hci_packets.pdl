@@ -8,12 +8,25 @@ enum Enable : 8 {
   ENABLED = 0x01,
 }
 
+enum CigConfigState : 8 {
+  CREATED_OR_MODIFIED = 0x00,
+  UPDATE_INITIATED = 0x01,
+  UPDATE_COMPLETED = 0x02,
+  REMOVED = 0x03,
+}
+
 enum Framing : 8 {
   UNFRAMED = 0x00,
   FRAMED_SEGMENTABLE = 0x01,
   FRAMED_UNSEGMENTED = 0x02,
 }
 
+enum CisEncryptionEnabled : 8 {
+  DISABLED = 0x00,
+  ENABLED = 0x01,
+  ENABLED_WITH_KEY_SCHEDULE = 0x02,
+  OPPORTUNISTIC_ENABLED_WITH_KEY_SCHEDULE = 0x03,
+}
 
 // https://www.bluetooth.com/specifications/assigned-numbers/generic-access-profile
 enum GapDataType : 8 {
@@ -359,7 +372,6 @@ enum OpCode : 16 {
   LE_SET_RESOLVABLE_PRIVATE_ADDRESS_TIMEOUT = 0x202E,
   LE_SET_RESOLVABLE_PRIVATE_ADDRESS_TIMEOUT_V2 = 0x209E,
   LE_READ_MAXIMUM_DATA_LENGTH = 0x202F,
-  LE_READ_MAXIMUM_DATA_LENGTH_V2 = 0x20B0,
   LE_READ_PHY = 0x2030,
   LE_SET_DEFAULT_PHY = 0x2031,
   LE_SET_PHY = 0x2032,
@@ -455,15 +467,30 @@ enum OpCode : 16 {
   LE_CS_PROCEDURE_ENABLE = 0x2094,
   LE_CS_TEST = 0x2095,
   LE_CS_TEST_END = 0x2096,
-
-  // HDT specific - aligned to Bluetooth Core Spec v7.0
-  LE_SET_HDT_DEFAULT_PARAMETERS = 0x20BC,
-  LE_START_ENCRYPTION_V2 = 0x20AF,
-  LE_SET_DATA_LENGTH_V2 = 0x20AA,
-  LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 0x20B1,
-  LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 0x20B2,
   LE_SET_HDT_PARAMETERS_TEST = 0x20BD,
-  LE_SET_CIG_PARAMETERS_V2 = 0xFBFE,
+  // TODO(b/513494906): Update temporary assigned numbers
+  LE_UPDATE_CIG_PERIPHERAL_REQUEST_REPLY = 0xFBDF,
+  LE_SET_DEFAULT_CIS_UPDATE_PARAMETERS = 0xFBE2,
+  LE_CREATE_CIS_V2 = 0xFBE8,
+  LE_UPDATE_CIG_TEST = 0xFBE9,
+  LE_UPDATE_CIG = 0xFBEA,
+  LE_REMOVE_CIG_CONFIGURATION = 0xFBEB,
+  LE_ADD_CIG_CONFIGURATION_TEST = 0xFBEC,
+  LE_ADD_CIG_CONFIGURATION = 0xFBED,
+  LE_READ_CIS_UPDATE_CAPABILITIES = 0xFBF0,
+  LE_SET_CIG_PARAMETERS_TEST_V2 = 0xFBFA,
+  LE_SET_CIG_PARAMETERS_V2 = 0xFBFB,
+
+  //TODO(b/519140077): Temporary opcode, check opcode of final spec from SIG
+  LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 0xFBDD,
+  LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 0xFBDE,
+  REFRESH_ENCRYPTION_KEY_V2 = 0xFBE5,
+  LE_START_ENCRYPTION_V2 = 0xFBE6,
+  LE_READ_MAXIMUM_DATA_LENGTH_V2 = 0xFBE7,
+  LE_SET_DATA_LENGTH_V2 = 0xFBF4,
+  LE_SET_HDT_DEFAULT_PARAMETERS = 0xFBF7,
+  LE_CREATE_BIG_V2 = 0xFBF9,
+
   // VENDOR_SPECIFIC
   // MSFT_OPCODE_xxxx below is needed for the tests.
   MSFT_OPCODE_INTEL = 0xFC1E,
@@ -814,14 +841,29 @@ enum OpCodeIndex : 16 {
   LE_READ_ALL_LOCAL_SUPPORTED_FEATURES = 472,
   LE_READ_ALL_REMOTE_FEATURES = 473,
   LE_SET_RESOLVABLE_PRIVATE_ADDRESS_TIMEOUT_V2 = 482,
-  LE_START_ENCRYPTION_V2 = 504,
-  LE_READ_MAXIMUM_DATA_LENGTH_V2 = 505,
-  LE_SET_DATA_LENGTH_V2 = 523,
-  LE_SET_CIG_PARAMETERS_V2 = 510,
-  LE_SET_HDT_DEFAULT_PARAMETERS = 521,
-  LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 506,
-  LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 507,
   LE_SET_HDT_PARAMETERS_TEST = 522,
+  //TODO(b/519140077): Temporary bits, check bits of final spec from SIG
+  LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 590,
+  LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2 = 591,
+  LE_START_ENCRYPTION_V2 = 600,
+  REFRESH_ENCRYPTION_KEY_V2 = 601,
+  LE_READ_MAXIMUM_DATA_LENGTH_V2 = 617,
+  LE_SET_DATA_LENGTH_V2 = 622,
+  LE_CREATE_BIG_V2 = 635,
+  LE_SET_HDT_DEFAULT_PARAMETERS = 637,
+
+  // TODO(b/513494906): Update temporary assigned numbers
+  LE_SET_DEFAULT_CIS_UPDATE_PARAMETERS = 604,
+  LE_UPDATE_CIG_PERIPHERAL_REQUEST_REPLY = 607,
+  LE_ADD_CIG_CONFIGURATION = 611,
+  LE_ADD_CIG_CONFIGURATION_TEST = 612,
+  LE_REMOVE_CIG_CONFIGURATION = 613,
+  LE_UPDATE_CIG = 614,
+  LE_UPDATE_CIG_TEST = 615,
+  LE_CREATE_CIS_V2 = 616,
+  LE_READ_CIS_UPDATE_CAPABILITIES = 626,
+  LE_SET_CIG_PARAMETERS_V2 = 633,
+  LE_SET_CIG_PARAMETERS_TEST_V2 = 634,
 }
 
 packet Command {
@@ -902,9 +944,11 @@ enum EventCode : 8 {
   NUMBER_OF_COMPLETED_DATA_BLOCKS = 0x48,
   AUTHENTICATED_PAYLOAD_TIMEOUT_EXPIRED = 0x57,
   ENCRYPTION_CHANGE_V2 = 0x59,
+  //TODO(b/519140077): Temporary event code, check event code of final spec from SIG
+  ENCRYPTION_CHANGE_V3 = 0xFC,
+  ENCRYPTION_KEY_REFRESH_COMPLETE_V2 = 0xFB,
+
   DEVELOPMENT = 0xFE,
-  ENCRYPTION_CHANGE_V3 = 0x5A,
-  ENCRYPTION_KEY_REFRESH_COMPLETE_V2 = 0x5B,
   VENDOR_SPECIFIC = 0xFF,
 }
 
@@ -961,10 +1005,15 @@ enum SubeventCode : 8 {
   LE_CS_SUBEVENT_RESULT = 0x31,
   LE_CS_SUBEVENT_RESULT_CONTINUE = 0x32,
   LE_CS_TEST_END_COMPLETE = 0x33,
-  LE_CIS_ESTABLISHED_V3 = 0xFA,
-  LE_CREATE_BIG_COMPLETE_V2 = 0x3B,
-  DATA_LENGTH_CHANGE_V2 = 0x39,
   LE_TEST_REPORT_HDT_LINK_QUALITY = 0xF3,
+  // TODO(b/513494906): Update temporary assigned numbers
+  UPDATE_CIG_PERIPHERAL_REQUEST = 0xF2,
+  CIS_UPDATE = 0xF7,
+  CIS_ESTABLISHED_V3 = 0xFA,
+
+  //TODO(b/519140077): Temporary subevent code, check value of final spec from SIG
+  DATA_LENGTH_CHANGE_V2 = 0xF8,
+  CREATE_BIG_COMPLETE_V2 = 0xFB,
 }
 
 enum DevelopmentSubeventCode : 8 {
@@ -2594,6 +2643,16 @@ packet RefreshEncryptionKey : SecurityCommand (op_code = REFRESH_ENCRYPTION_KEY)
 packet RefreshEncryptionKeyStatus : CommandStatus (command_op_code = REFRESH_ENCRYPTION_KEY) {
 }
 
+packet RefreshEncryptionKeyV2 : SecurityCommand (op_code = REFRESH_ENCRYPTION_KEY_V2) {
+  connection_handle : 12,
+  _reserved_ : 4,
+  hdt_mic_length: 2,
+  _reserved_ : 6,
+}
+
+packet RefreshEncryptionKeyV2Status : CommandStatus (command_op_code = REFRESH_ENCRYPTION_KEY_V2) {
+}
+
 packet ReadSimplePairingMode : SecurityCommand (op_code = READ_SIMPLE_PAIRING_MODE) {
 }
 
@@ -3353,6 +3412,13 @@ enum LLFeaturesBits : 64 {
   CONNECTION_SUBRATING                          = 0x0000002000000000,
   CONNECTION_SUBRATING_HOST_SUPPORT             = 0x0000004000000000,
   CHANNEL_CLASSIFICATION                        = 0x0000008000000000,
+
+  // Byte 6
+  // TODO(b/513494906): Update temporary assigned numbers
+  CIS_TRANSPORT_LATENCY_CHANGE                  = 0x0020000000000000,
+
+  // Byte 7
+  CIS_PARAMETER_UPDATE                          = 0x4000000000000000,
 }
 
 packet LeReadLocalSupportedFeatures : Command (op_code = LE_READ_LOCAL_SUPPORTED_FEATURES) {
@@ -3655,7 +3721,6 @@ packet LeStartEncryption : LeSecurityCommand (op_code = LE_START_ENCRYPTION) {
 packet LeStartEncryptionStatus : CommandStatus (command_op_code = LE_START_ENCRYPTION) {
 }
 
-
 packet LeStartEncryptionV2 : LeSecurityCommand (op_code = LE_START_ENCRYPTION_V2) {
   connection_handle: 16,
   rand: 8[8],
@@ -3669,8 +3734,6 @@ packet LeStartEncryptionV2 : LeSecurityCommand (op_code = LE_START_ENCRYPTION_V2
 
 packet LeStartEncryptionV2Status : CommandStatus (command_op_code = LE_START_ENCRYPTION_V2) {
 }
-
-
 
 packet LeLongTermKeyRequestReply : LeSecurityCommand (op_code = LE_LONG_TERM_KEY_REQUEST_REPLY) {
   connection_handle: 16,
@@ -3770,11 +3833,26 @@ packet LeRemoteConnectionParameterRequestNegativeReplyComplete : CommandComplete
 packet LeSetDataLength : LeConnectionManagementCommand (op_code = LE_SET_DATA_LENGTH) {
   connection_handle : 12,
   _reserved_ : 4,
-  tx_octets : 16, // payload octets per single PDU 0x0000 to 0x1FEF if HDT supported or 0x1B to 0x00FB
+  tx_octets : 16, // payload octets per single PDU 0x1B to 0xFB
   tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
 }
 
 packet LeSetDataLengthComplete : CommandComplete (command_op_code = LE_SET_DATA_LENGTH) {
+  status : ErrorCode,
+  connection_handle : 12,
+  _reserved_ : 4,
+}
+
+packet LeSetDataLengthV2 : Command (op_code = LE_SET_DATA_LENGTH_V2) {
+  connection_handle : 12,
+  _reserved_ : 4,
+  tx_octets : 16, // payload octets per single PDU 0x1B to 0x1FEF
+  tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
+  phys : 1,  // indicate the PHYs the parameters apply to, 0x00 to 0x01
+  _reserved_ : 7,
+}
+
+packet LeSetDataLengthV2Complete : CommandComplete (command_op_code = LE_SET_DATA_LENGTH_V2) {
   status : ErrorCode,
   connection_handle : 12,
   _reserved_ : 4,
@@ -3789,12 +3867,34 @@ packet LeReadSuggestedDefaultDataLengthComplete : CommandComplete (command_op_co
   tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
 }
 
+packet LeReadSuggestedDefaultDataLengthV2 : LeConnectionManagementCommand (op_code = LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
+    phys : 1,  // indicate the PHYs the parameters apply to, 0x00 to 0x01
+  _reserved_ : 7,
+}
+
+packet LeReadSuggestedDefaultDataLengthV2Complete : CommandComplete (command_op_code = LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
+  status : ErrorCode,
+  tx_octets : 16, // payload octets per single PDU 0x1B to 0x1FEF
+  tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
+}
+
 packet LeWriteSuggestedDefaultDataLength : LeConnectionManagementCommand (op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH) {
   tx_octets : 16, // payload octets per single PDU 0x1B to 0x00FB
   tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
 }
 
 packet LeWriteSuggestedDefaultDataLengthComplete : CommandComplete (command_op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH) {
+  status : ErrorCode,
+}
+
+packet LeWriteSuggestedDefaultDataLengthV2 : LeConnectionManagementCommand (op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
+  tx_octets : 16, // payload octets per single PDU 0x1B to 0x1FEF
+  tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
+  phys : 1,
+  _reserved_ : 7,
+}
+
+packet LeWriteSuggestedDefaultDataLengthV2Complete : CommandComplete (command_op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
   status : ErrorCode,
 }
 
@@ -3894,24 +3994,6 @@ packet LeSetResolvablePrivateAddressTimeoutV2Complete : CommandComplete (command
 packet LeReadMaximumDataLength : Command (op_code = LE_READ_MAXIMUM_DATA_LENGTH) {
 }
 
-packet LeReadMaximumDataLengthV2 : Command (op_code = LE_READ_MAXIMUM_DATA_LENGTH_V2) {
-  phy: 3,
-  _reserved_: 5,
-}
-
-packet LeSetHdtDefaultParameters : Command (op_code = LE_SET_HDT_DEFAULT_PARAMETERS) {
-  preferred_mic_length : 2,
-  _reserved_ : 6,
-  preferred_packet_format : 2,
-  _reserved_ : 6,
-  preferred_acl_rates: 5,
-  _reserved_ : 11,
-}
-
-packet LeSetHdtDefaultParametersComplete : CommandComplete (command_op_code = LE_SET_HDT_DEFAULT_PARAMETERS) {
-  status : ErrorCode,
-}
-
 struct LeMaximumDataLength {
   supported_max_tx_octets : 16,
   supported_max_tx_time: 16,
@@ -3919,19 +4001,24 @@ struct LeMaximumDataLength {
   supported_max_rx_time: 16,
 }
 
+packet LeReadMaximumDataLengthComplete : CommandComplete (command_op_code = LE_READ_MAXIMUM_DATA_LENGTH) {
+  status : ErrorCode,
+  le_maximum_data_length : LeMaximumDataLength,
+}
+
+packet LeReadMaximumDataLengthV2 : Command (op_code = LE_READ_MAXIMUM_DATA_LENGTH_V2) {
+  phy: 5,
+  _reserved_: 3,
+}
+
 struct LeMaximumDataLengthV2 {
   supported_max_tx_octets : 16,
   supported_max_tx_time: 16,
   supported_max_rx_octets : 16,
   supported_max_rx_time: 16,
-  supported_max_tx_pdus_per_packet: 8,
-  supported_max_rx_pdus_per_packet: 8,
+  supported_max_tx_payload_window_size: 8,
+  supported_max_rx_payload_window_size: 8,
   supported_max_rx_octets_per_packet: 16,
-}
-
-packet LeReadMaximumDataLengthComplete : CommandComplete (command_op_code = LE_READ_MAXIMUM_DATA_LENGTH) {
-  status : ErrorCode,
-  le_maximum_data_length : LeMaximumDataLength,
 }
 
 packet LeReadMaximumDataLengthV2Complete : CommandComplete (command_op_code = LE_READ_MAXIMUM_DATA_LENGTH_V2) {
@@ -3963,10 +4050,10 @@ packet LeSetDefaultPhy : LeConnectionManagementCommand (op_code = LE_SET_DEFAULT
   all_phys_no_transmit_preference : 1,
   all_phys_no_receive_preference : 1,
   _reserved_ : 6,
-  tx_phys_bitmask : 4,
-  _reserved_ : 4,
-  rx_phys_bitmask : 4,
-  _reserved_ : 4,
+  tx_phys_bitmask : 5,
+  _reserved_ : 3,
+  rx_phys_bitmask : 5,
+  _reserved_ : 3,
 }
 
 packet LeSetDefaultPhyComplete : CommandComplete (command_op_code = LE_SET_DEFAULT_PHY) {
@@ -3991,10 +4078,10 @@ packet LeSetPhy : LeConnectionManagementCommand (op_code = LE_SET_PHY) {
   all_phys_no_transmit_preference : 1,
   all_phys_no_receive_preference : 1,
   _reserved_ : 6,
-  tx_phys_bitmask : 4,
-  _reserved_ : 4,
-  rx_phys_bitmask : 4,
-  _reserved_ : 4,
+  tx_phys_bitmask : 5,
+  _reserved_ : 3,
+  rx_phys_bitmask : 5,
+  _reserved_ : 3,
   phy_options : PhyOptions,
 }
 
@@ -4004,6 +4091,19 @@ packet LeSetPhyStatus : CommandStatus (command_op_code = LE_SET_PHY) {
 enum ModulationIndex : 8 {
   STANDARD = 0x00,
   STABLE = 0x01,
+}
+
+packet LeSetHdtDefaultParameters : Command (op_code = LE_SET_HDT_DEFAULT_PARAMETERS) {
+  preferred_mic_length : 2,
+  _reserved_ : 6,
+  preferred_packet_format : 2,
+  _reserved_ : 6,
+  preferred_acl_rates: 5,
+  _reserved_ : 11,
+}
+
+packet LeSetHdtDefaultParametersComplete : CommandComplete (command_op_code = LE_SET_HDT_DEFAULT_PARAMETERS) {
+  status : ErrorCode,
 }
 
 packet LeEnhancedReceiverTest : Command (op_code = LE_RECEIVER_TEST_V2) {
@@ -4063,6 +4163,7 @@ enum SecondaryPhyType : 8 {
   LE_1M = 0x01,
   LE_2M = 0x02,
   LE_CODED = 0x03,
+  LE_HDT = 0x05,
 }
 
 packet LeSetExtendedAdvertisingParametersLegacy : LeAdvertisingCommand (op_code = LE_SET_EXTENDED_ADVERTISING_PARAMETERS) {
@@ -4803,6 +4904,33 @@ packet LeCreateBig : LeIsoCommand (op_code = LE_CREATE_BIG) {
 packet LeCreateBigStatus : CommandStatus (command_op_code = LE_CREATE_BIG) {
 }
 
+packet LeCreateBigV2 : LeIsoCommand (op_code = LE_CREATE_BIG_V2) {
+  big_handle : 8,
+  advertising_handle : 8,
+  num_bis : 8,
+  sdu_interval : 24,
+  max_sdu : 16,
+  max_transport_latency : 16,
+  rtn : 4,
+  _reserved_ : 4,
+  phy : SecondaryPhyType,
+  packing : Packing,
+  framing : Enable,
+  encryption : Enable,
+  broadcast_code: 8[16],
+  coded_rates: 2,
+  _reserved_ : 6,
+  hdt_rates: 5,
+  _reserved_ : 11,
+  hdt_mic_length: 4,
+  _reserved_ : 4,
+  hdt_packet_format: 4,
+  _reserved_ : 4,
+}
+
+packet LeCreateBigV2Status : CommandStatus (command_op_code = LE_CREATE_BIG_V2) {
+}
+
 packet LeTerminateBig : LeIsoCommand (op_code = LE_TERMINATE_BIG) {
   big_handle : 8,
   reason : ErrorCode,
@@ -4885,6 +5013,9 @@ enum LeHostFeatureBits : 8 {
   CHANNEL_SOUNDING_SUPPORT = 46,
   CHANNEL_SOUNDING_HOST_SUPPORT = 47,
   CHANNEL_SOUNDING_TONE_QUALITY_INDICATION = 48,
+  // TODO(b/513494906): Update temporary assigned numbers
+  CIS_TRANSPORT_LATENCY_CHANGE_HOST_SUPPORT = 52,
+  CIS_PARAMETER_UPDATE_HOST_SUPPORT = 61,
 }
 
 packet LeSetHostFeature : Command (op_code = LE_SET_HOST_FEATURE) {
@@ -5030,7 +5161,7 @@ packet LeSubrateRequest : AclCommand (op_code = LE_SUBRATE_REQUEST) {
 packet LeSubrateRequestStatus : CommandStatus (command_op_code = LE_SUBRATE_REQUEST) {
 }
 
-packet LeReadAllLocalSupportedFeatures : Command (op_code = LE_READ_ALL_LOCAL_SUPPORTED_FEATURES) {  
+packet LeReadAllLocalSupportedFeatures : Command (op_code = LE_READ_ALL_LOCAL_SUPPORTED_FEATURES) {
 }
 
 packet LeReadAllLocalSupportedFeaturesComplete : CommandComplete (command_op_code = LE_READ_ALL_LOCAL_SUPPORTED_FEATURES) {
@@ -5197,7 +5328,7 @@ packet LeCsWriteCachedRemoteSupportedCapabilities : DistanceMeasurementCommand (
   optional_t_fcs_times_supported : CsOptionalTFcsTimesSupported,
   optional_t_pm_times_supported : CsOptionalTPmTimesSupported,
   t_sw_time_supported : 8,
-  tx_snr_capability: CsSnrControl,
+  tx_snr_capability : CsSnrControl,
 }
 
 packet LeCsWriteCachedRemoteSupportedCapabilitiesComplete : CommandComplete (command_op_code = LE_CS_WRITE_CACHED_REMOTE_SUPPORTED_CAPABILITIES) {
@@ -6401,6 +6532,18 @@ packet EncryptionKeyRefreshComplete : Event (event_code = ENCRYPTION_KEY_REFRESH
   _reserved_ : 4,
 }
 
+packet EncryptionKeyRefreshCompleteV2 : Event (event_code = ENCRYPTION_KEY_REFRESH_COMPLETE_V2) {
+  status : ErrorCode,
+  connection_handle : 12,
+  _reserved_ : 4,
+  mic_length: 2,
+  _reserved_: 6,
+  key_sched_enabled: 2,
+  _reserved_: 6,
+  key_sched_debug_flag: 1,
+  _reserved_: 7,
+}
+
 packet IoCapabilityRequest : Event (event_code = IO_CAPABILITY_REQUEST) {
   bd_addr : Address,
 }
@@ -6503,6 +6646,20 @@ packet EncryptionChangeV2 : Event (event_code = ENCRYPTION_CHANGE_V2) {
   key_size : 8,
 }
 
+packet EncryptionChangeV3 : Event (event_code = ENCRYPTION_CHANGE_V3) {
+  status : ErrorCode,
+  connection_handle : 12,
+  _reserved_ : 4,
+  encryption_enabled : EncryptionEnabled,
+  key_size : 8,
+  mic_length: 2,
+  _reserved_: 6,
+  key_sched_enabled: 2,
+  _reserved_: 6,
+  key_sched_debug_flag: 1,
+  _reserved_: 7,
+}
+
 // LE Events
 packet LeConnectionComplete : LeMetaEvent (subevent_code = CONNECTION_COMPLETE) {
   status : ErrorCode,
@@ -6592,6 +6749,17 @@ packet LeDataLengthChange : LeMetaEvent (subevent_code = DATA_LENGTH_CHANGE) {
   max_tx_time : 16, // 0x0148 - 0x4290
   max_rx_octets : 16, // 0x001B - 0x00FB
   max_rx_time : 16, // 0x0148 - 0x4290
+}
+
+packet LeDataLengthChangeV2 : LeMetaEvent (subevent_code = DATA_LENGTH_CHANGE_V2) {
+  connection_handle : 12,
+  _reserved_ : 4,
+  max_tx_octets : 16, // 0x001B - 0x1FEF
+  max_tx_time : 16, // 0x0148 - 0x4290
+  max_rx_octets : 16, // 0x001B - 0x1FEF
+  max_rx_time : 16, // 0x0148 - 0x4290
+  phys : 1,
+  _reserved_ : 7,
 }
 
 packet ReadLocalP256PublicKeyComplete : LeMetaEvent (subevent_code = READ_LOCAL_P256_PUBLIC_KEY_COMPLETE) {
@@ -6821,9 +6989,9 @@ packet LeCisEstablished : LeMetaEvent (subevent_code = CIS_ESTABLISHED) {
   _reserved_ : 4,
   ft_m_to_s : 8,
   ft_s_to_m : 8,
-  max_pdu_m_to_s : 8,
+  max_payload_m_to_s : 8,
   _reserved_ : 8,
-  max_pdu_s_to_m : 8,
+  max_payload_s_to_m : 8,
   _reserved_ : 8,
   iso_interval : 16,
 }
@@ -6849,7 +7017,28 @@ packet LeCreateBigComplete : LeMetaEvent (subevent_code = CREATE_BIG_COMPLETE) {
   irc : 8,
   max_payload : 16,
   iso_interval : 16,
-  _size_(connection_handle) : 8,
+  _count_(connection_handle) : 8,
+  connection_handle : 16[],
+}
+
+packet LeCreateBigCompleteV2 : LeMetaEvent (subevent_code = CREATE_BIG_COMPLETE_V2) {
+  status : ErrorCode,
+  big_handle : 8,
+  big_sync_delay : 24,
+  transport_latency_big: 24,
+  phy : SecondaryPhyType,
+  nse : 8,
+  bn : 8,
+  pto : 8,
+  irc : 8,
+  max_payload : 16,
+  iso_interval : 16,
+  rates : 5,
+  _reserved_ : 11,
+  encryption_enabled : Enable,
+  mic_length : 2,
+  _reserved_ : 6,
+  _count_(connection_handle) : 8,
   connection_handle : 16[],
 }
 
@@ -6868,7 +7057,7 @@ packet LeBigSyncEstablished : LeMetaEvent (subevent_code = BIG_SYNC_ESTABLISHED)
   irc : 8,
   max_pdu : 16,
   iso_interval : 16,
-  _size_(connection_handle) : 8,
+  _count_(connection_handle) : 8,
   connection_handle : 16[],
 }
 
@@ -7720,6 +7909,7 @@ packet LeSetBigChannelMapClassificationComplete : CommandComplete(command_op_cod
   action: LeSetBigChannelMapClassificationAction,
   big_handle: 8,
 }
+
 packet LeAddDeviceToFilterAcceptListWithProximityThreshold : VendorCommand (op_code = LE_ADD_DEVICE_TO_FILTER_ACCEPT_LIST_WITH_PROXIMITY_THRESHOLD) {
   address_type : FilterAcceptListAddressType,
   address : Address,
@@ -7731,9 +7921,320 @@ packet LeAddDeviceToFilterAcceptListWithProximityThresholdComplete : CommandComp
   status : ErrorCode,
 }
 
- // HDT Events
+packet LeUpdateCigPeripheralRequestReply : Command (op_code = LE_UPDATE_CIG_PERIPHERAL_REQUEST_REPLY) {
+  cig_id: 8,
+  config_id: 8,
+  connection_handle: 12,
+  _reserved_ : 4,
+  update_status: 8,
+  update_offset: 16,
+}
 
-packet LeCisEstablishedV3 : LeMetaEvent (subevent_code = LE_CIS_ESTABLISHED_V3) {
+packet LeUpdateCigPeripheralRequestReplyComplete : CommandComplete (command_op_code = LE_UPDATE_CIG_PERIPHERAL_REQUEST_REPLY) {
+  status: ErrorCode,
+  cig_id: 8,
+  connection_handle: 12,
+  _reserved_ : 4,
+  config_id: 8,
+}
+
+packet LeSetDefaultCisUpdateParameters : LeIsoCommand (op_code = LE_SET_DEFAULT_CIS_UPDATE_PARAMETERS) {
+  suggested_update_offset: 16,
+}
+
+packet LeSetDefaultCisUpdateParametersComplete : CommandComplete (command_op_code = LE_SET_DEFAULT_CIS_UPDATE_PARAMETERS) {
+  status: ErrorCode,
+}
+
+packet LeCreateCisV2 : LeIsoCommand (op_code = LE_CREATE_CIS_V2) {
+  config_id: 8,
+  _count_(cis_config) : 8,
+  cis_config : CreateCisConfig[],
+}
+
+packet LeCreateCisStatusV2 : CommandStatus (command_op_code = LE_CREATE_CIS_V2) {
+}
+
+packet LeUpdateCigTest : Command (op_code = LE_UPDATE_CIG_TEST) {
+  cig_id: 8,
+  role: Role,
+  connection_handle: 12,
+  _reserved_ : 4,
+  config_id: 8,
+  update_offset: 16,
+  anchor_offset: 16
+}
+
+packet LeUpdateCigTestStatus : CommandStatus (command_op_code = LE_UPDATE_CIG_TEST) {
+}
+
+packet LeUpdateCig : LeIsoCommand (op_code = LE_UPDATE_CIG) {
+  cig_id: 8,
+  role: Role,
+  connection_handle: 12,
+  _reserved_ : 4,
+  config_id: 8,
+  update_offset: 16,
+}
+
+packet LeUpdateCigStatus : CommandStatus (command_op_code = LE_UPDATE_CIG) {
+}
+
+packet LeRemoveCigConfiguration : LeIsoCommand (op_code = LE_REMOVE_CIG_CONFIGURATION) {
+  cig_id: 8,
+  config_id: 8,
+}
+
+packet LeRemoveCigConfigurationComplete : CommandComplete (command_op_code = LE_REMOVE_CIG_CONFIGURATION) {
+  status: ErrorCode,
+  cig_id: 8,
+  config_id: 8,
+}
+
+struct LeAddCigTestConfig {
+  connection_handle: 12,
+  _reserved_ : 4,
+  nse: 8,
+  max_sdu_c_to_p: 12,
+  _reserved_ : 4,
+  max_sdu_p_to_c: 12,
+  _reserved_ : 4,
+  max_payload_c_to_p: 16,
+  max_payload_p_to_c: 16,
+  phy_c_to_p: 5,
+  _reserved_ : 3,
+  phy_p_to_c: 5,
+  _reserved_ : 3,
+  bn_c_to_p : 4,
+  _reserved_ : 4,
+  bn_p_to_c : 4,
+  _reserved_ : 4,
+  coded_rates_c_to_p: 2,
+  _reserved_ : 6,
+  coded_rates_p_to_c: 2,
+  _reserved_ : 6,
+  hdt_rates_c_to_p: 16,
+  hdt_rates_p_to_c: 16,
+  hdt_mic_length: 8,
+  hdt_payload_window_size_c_to_p: 8,
+  hdt_payload_window_size_p_to_c: 8,
+}
+
+packet LeAddCigConfigurationTest : LeIsoCommand (op_code = LE_ADD_CIG_CONFIGURATION_TEST) {
+  cig_id: 8,
+  config_id: 8,
+  config_group_id: 8,
+  tl_group_id: 8,
+  sdu_interval_c_to_p: 24,
+  sdu_interval_p_to_c: 24,
+  ft_c_to_p: 8,
+  ft_p_to_c: 8,
+  iso_interval: 16,
+  worst_case_sca: ClockAccuracy,
+  anchor_update_buffer_time: 16,
+  packing: Packing,
+  framing: Framing,
+  _count_(cis_config): 8,
+  cis_config: LeAddCigTestConfig[],
+}
+
+packet LeAddCigConfigurationTestComplete : CommandComplete (command_op_code = LE_ADD_CIG_CONFIGURATION_TEST) {
+  status: ErrorCode,
+  cig_id: 8,
+  config_id: 8,
+}
+
+struct LeAddCigConfig {
+  connection_handle: 12,
+  _reserved_ : 4,
+  max_sdu_c_to_p: 12,
+  _reserved_ : 4,
+  max_sdu_p_to_c: 12,
+  _reserved_ : 4,
+  phy_c_to_p: 5,
+  _reserved_ : 3,
+  phy_p_to_c: 5,
+  _reserved_ : 3,
+  rtn_c_to_p : 4,
+  _reserved_ : 4,
+  rtn_p_to_c : 4,
+  _reserved_ : 4,
+  coded_rates_c_to_p: 2,
+  _reserved_ : 6,
+  coded_rates_p_to_c: 2,
+  _reserved_ : 6,
+  hdt_rates_c_to_p: 16,
+  hdt_rates_p_to_c: 16,
+  hdt_mic_length: 8,
+}
+
+packet LeAddCigConfiguration : LeIsoCommand (op_code = LE_ADD_CIG_CONFIGURATION) {
+  cig_id: 8,
+  config_id: 8,
+  config_group_id: 8,
+  tl_group_id: 8,
+  sdu_interval_c_to_p: 24,
+  sdu_interval_p_to_c: 24,
+  worst_case_sca: ClockAccuracy,
+  packing: Packing,
+  framing: Framing,
+  max_transport_latency_c_to_p: 16,
+  max_transport_latency_p_to_c: 16,
+  _count_(cis_config): 8,
+  cis_config: LeAddCigConfig[],
+}
+
+packet LeAddCigConfigurationComplete : CommandComplete (command_op_code = LE_ADD_CIG_CONFIGURATION) {
+  status: ErrorCode,
+  cig_id: 8,
+  config_id: 8,
+}
+
+packet LeReadCisUpdateCapabilities : LeIsoCommand (op_code = LE_READ_CIS_UPDATE_CAPABILITIES) {
+}
+
+packet LeReadCisUpdateCapabilitiesComplete : CommandComplete (command_op_code = LE_READ_CIS_UPDATE_CAPABILITIES) {
+  status: ErrorCode,
+  max_configs_local: 8,
+}
+
+struct LeCisParametersTestConfigV2 {
+  cis_id : 8,
+  nse : 8,
+  max_sdu_c_to_p : 12,
+  _reserved_ : 4,
+  max_sdu_p_to_c : 12,
+  _reserved_ : 4,
+  max_payload_c_to_p : 16,
+  max_payload_p_to_c : 16,
+  phy_c_to_p : 5,
+  _reserved_ : 3,
+  phy_p_to_c : 5,
+  _reserved_ : 3,
+  bn_c_to_p : 4,
+  _reserved_ : 4,
+  bn_p_to_c : 4,
+  _reserved_ : 4,
+  coded_rates_c_to_p: 2,
+  _reserved_ : 6,
+  coded_rates_p_to_c: 2,
+  _reserved_ : 6,
+  hdt_rates_c_to_p: 16,
+  hdt_rates_p_to_c: 16,
+  hdt_mic_length: 8,
+  hdt_packet_format: 8,
+  hdt_payload_window_size_c_to_p: 8,
+  hdt_payload_window_size_p_to_c: 8,
+}
+
+packet LeSetCigParametersTestV2 : LeIsoCommand (op_code = LE_SET_CIG_PARAMETERS_TEST_V2) {
+  cig_id : 8,
+  sdu_interval_c_to_p : 24,
+  sdu_interval_p_to_c : 24,
+  ft_c_to_p : 8,
+  ft_p_to_c : 8,
+  iso_interval : 16,
+  worst_case_sca : ClockAccuracy,
+  anchor_update_buffer_time: 16,
+  packing : Packing,
+  framing : Framing,
+  _count_(cis_config) : 8,
+  cis_config : LeCisParametersTestConfigV2[],
+}
+
+packet LeSetCigParametersTestCompleteV2 : CommandComplete (command_op_code = LE_SET_CIG_PARAMETERS_TEST_V2) {
+  status : ErrorCode,
+  cig_id : 8,
+  _count_(connection_handle) : 8,
+  connection_handle : 16[],
+}
+
+struct CisParametersConfigV2 {
+  cis_id : 8,
+  max_sdu_c_to_p : 12,
+  _reserved_ : 4,
+  max_sdu_p_to_c : 12,
+  _reserved_ : 4,
+  phy_c_to_p : 5,
+  _reserved_ : 3,
+  phy_p_to_c : 5,
+  _reserved_ : 3,
+  rtn_c_to_p : 4,
+  _reserved_ : 4,
+  rtn_p_to_c : 4,
+  _reserved_ : 4,
+  coded_rates_c_to_p: 2,
+  _reserved_ : 6,
+  coded_rates_p_to_c: 2,
+  _reserved_ : 6,
+  hdt_rates_c_to_p: 16,
+  hdt_rates_p_to_c: 16,
+  hdt_mic_length: 8,
+  hdt_packet_format: 8,
+}
+
+packet LeSetCigParametersV2 : LeIsoCommand (op_code = LE_SET_CIG_PARAMETERS_V2) {
+  cig_id : 8,
+  sdu_interval_c_to_p : 24,
+  sdu_interval_p_to_c : 24,
+  worst_case_sca : ClockAccuracy,
+  packing : Packing,
+  framing : Framing,
+  max_transport_latency_c_to_p : 16,
+  max_transport_latency_p_to_c : 16,
+  _count_(cis_config) : 8,
+  cis_config : CisParametersConfigV2[],
+}
+
+packet LeSetCigParametersV2Complete : CommandComplete (command_op_code = LE_SET_CIG_PARAMETERS_V2) {
+  status : ErrorCode,
+  cig_id : 8,
+  _count_(connection_handle) : 8,
+  connection_handle : 16[],
+}
+
+packet LeUpdateCigPeripheralRequest : LeMetaEvent (subevent_code = UPDATE_CIG_PERIPHERAL_REQUEST) {
+  cig_id: 8,
+  connection_handle: 12,
+  _reserved_ : 4,
+  config_id: 8,
+}
+
+packet LeCisUpdate : LeMetaEvent (subevent_code = CIS_UPDATE) {
+  status: ErrorCode,
+  connection_handle: 12,
+  _reserved_ : 4,
+  config_id: 8,
+  tl_group_id: 8,
+  state: CigConfigState,
+  update_packet_sequence_number: 16,
+  cig_sync_delay: 24,
+  cis_sync_delay: 24,
+  transport_latency_c_to_p: 24,
+  transport_latency_p_to_c: 24,
+  phy_c_to_p: SecondaryPhyType,
+  phy_p_to_c: SecondaryPhyType,
+  nse: 8,
+  bn_c_to_p : 4,
+  _reserved_ : 4,
+  bn_p_to_c : 4,
+  _reserved_ : 4,
+  ft_c_to_p: 8,
+  ft_p_to_c: 8,
+  max_payload_c_to_p : 16,
+  max_payload_p_to_c : 16,
+  iso_interval: 16,
+  sub_interval: 24,
+  max_sdu_c_to_p: 12,
+  _reserved_ : 4,
+  max_sdu_p_to_c: 12,
+  _reserved_ : 4,
+  rates_c_to_p: 16,
+  rates_p_to_c: 16,
+  hdt_mic_length: 8,
+}
+
+packet LeCisEstablishedV3 : LeMetaEvent (subevent_code = CIS_ESTABLISHED_V3) {
   status : ErrorCode,
   connection_handle : 12,
   _reserved_ : 4,
@@ -7753,96 +8254,18 @@ packet LeCisEstablishedV3 : LeMetaEvent (subevent_code = LE_CIS_ESTABLISHED_V3) 
   max_payload_c_to_p : 16,
   max_payload_p_to_c : 16,
   iso_interval : 16,
-  sub_interval : 24,
-  max_sdu_c_to_p : 16,
-  max_sdu_p_to_c : 16,
-  sdu_interval_c_to_p : 24,
-  sdu_interval_p_to_c : 24,
-  framing : Enable,
-  rates_c_to_p : 8,
-  rates_p_to_c : 8,
-  config_id : 8,
-  tl_group_id : 8,
-  encryption_enabled : Enable,
-  mic_length : 8,
-}
-
-packet EncryptionChangeV3 : Event (event_code = ENCRYPTION_CHANGE_V3) {
-  status : ErrorCode,
-  connection_handle : 12,
+  sub_interval: 24,
+  max_sdu_c_to_p: 12,
   _reserved_ : 4,
-  encryption_enabled : EncryptionEnabled,
-  key_size : 8,
-  mic_length: 2,
-  _reserved_: 6,
-  key_sched_enabled: 2,
-  _reserved_: 6,
-  key_sched_debug_flag: 1,
-  _reserved_: 7,
-}
-
-packet EncryptionKeyRefreshCompleteV2 : Event (event_code = ENCRYPTION_KEY_REFRESH_COMPLETE_V2) {
-  status : ErrorCode,
-  connection_handle : 12,
+  max_sdu_p_to_c: 12,
   _reserved_ : 4,
-  mic_length: 2,
-  _reserved_: 6,
-  key_sched_enabled: 2,
-  _reserved_: 6,
-  key_sched_debug_flag: 1,
-  _reserved_: 7,
-}
-
-packet LeDataLengthChangeV2 : LeMetaEvent (subevent_code = DATA_LENGTH_CHANGE_V2) {
-  connection_handle : 12,
-  _reserved_ : 4,
-  max_tx_octets : 16, // 0x001B - 0x1FEF
-  max_tx_time : 16, // 0x0148 - 0x4290
-  max_rx_octets : 16, // 0x001B - 0x1FEF
-  max_rx_time : 16, // 0x0148 - 0x4290
-  phys : 1,
-  _reserved_ : 7,
-}
-
-packet LeCreateBigCompleteV2 : LeMetaEvent (subevent_code = LE_CREATE_BIG_COMPLETE_V2) {
-  status : ErrorCode,
-  big_handle : 8,
-  big_sync_delay : 24,
-  transport_latency_big: 24,
-  phy : SecondaryPhyType,
-  nse : 8,
-  bn : 8,
-  pto : 8,
-  irc : 8,
-  max_payload : 16,
-  iso_interval : 16,
-  rates : 5,
-  _reserved_ : 11,
-  encryption_enabled : Enable,
-  mic_length : 2,
-  _reserved_ : 6,
-  _size_(connection_handle) : 8,
-  connection_handle : 16[],
-}
-
-packet LeReadSuggestedDefaultDataLengthV2 : LeConnectionManagementCommand (op_code = LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
-  phys : 1,
-  _reserved_ : 7,
-}
-
-packet LeReadSuggestedDefaultDataLengthV2Complete : CommandComplete (command_op_code = LE_READ_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
-  status : ErrorCode,
-  tx_octets : 16, // payload octets per single PDU 0x1B to 0x1FEF
-  tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
-}
-
-packet LeWriteSuggestedDefaultDataLengthV2 : LeConnectionManagementCommand (op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
-  tx_octets : 16, // payload octets per single PDU 0x1B to 0x1FEF
-  tx_time : 16, // microseconds used to transmit a single PDU 0x0148 to 0x4290
-  phys : 1,
-  _reserved_ : 7,
-}
-
-packet LeWriteSuggestedDefaultDataLengthV2Complete : CommandComplete (command_op_code = LE_WRITE_SUGGESTED_DEFAULT_DATA_LENGTH_V2) {
-  status : ErrorCode,
+  sdu_interval_c_to_p: 24,
+  sdu_interval_p_to_c: 24,
+  framing: Framing,
+  rates_c_to_p: 16,
+  rates_p_to_c: 16,
+  config_id: 8,
+  tl_group_id: 8,
+  encryption_enabled: CisEncryptionEnabled,
+  hdt_mic_length: 8,
 }

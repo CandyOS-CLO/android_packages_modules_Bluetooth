@@ -42,11 +42,8 @@ void btif_queue_advance_by_uuid(uint16_t, const RawAddress* bda);
 /**
  * Dispatch the next pending connect request.
  * NOTE: Must be called on the JNI thread.
- *
- * @return BtifStatus() on success, otherwise the corresponding error
- * code
  */
-BtStatus btif_queue_connect_next(void);
+void btif_queue_connect_next(void);
 
 void btif_queue_release();
 

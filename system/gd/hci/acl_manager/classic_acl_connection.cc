@@ -21,6 +21,8 @@
 #include <bluetooth/metrics/os_metrics.h>
 #include <com_android_bluetooth_flags.h>
 
+#include <utility>
+
 #include "hci/address.h"
 #include "hci/event_checkers.h"
 
@@ -37,7 +39,7 @@ public:
       : acl_connection_interface_(acl_connection_interface),
         address_(address),
         connection_handle_(connection_handle) {}
-  ~AclConnectionTracker() {
+  ~AclConnectionTracker() override {
     // If callbacks were registered, they should have been delivered.
     log::assert_that(client_callbacks_ == nullptr || queued_callbacks_.empty(),
                      "assert failed: client_callbacks_ == nullptr || queued_callbacks_.empty()");
@@ -118,7 +120,7 @@ public:
   void OnReadAutomaticFlushTimeoutComplete(uint16_t flush_timeout) override {
     SAVE_OR_CALL(OnReadAutomaticFlushTimeoutComplete, flush_timeout)
   }
-  void OnReadTransmitPowerLevelComplete(uint8_t transmit_power_level) override {
+  void OnReadTransmitPowerLevelComplete(int8_t transmit_power_level) override {
     SAVE_OR_CALL(OnReadTransmitPowerLevelComplete, transmit_power_level)
   }
   void OnReadLinkSupervisionTimeoutComplete(uint16_t link_supervision_timeout) override {
@@ -134,7 +136,7 @@ public:
                                    std::array<uint8_t, 10> afh_channel_map) override {
     SAVE_OR_CALL(OnReadAfhChannelMapComplete, afh_mode, afh_channel_map)
   }
-  void OnReadRssiComplete(uint8_t rssi) override { SAVE_OR_CALL(OnReadRssiComplete, rssi); }
+  void OnReadRssiComplete(int8_t rssi) override { SAVE_OR_CALL(OnReadRssiComplete, rssi); }
   void OnReadClockComplete(uint32_t clock, uint16_t accuracy) override {
     SAVE_OR_CALL(OnReadClockComplete, clock, accuracy)
   }
@@ -160,11 +162,11 @@ public:
                                             uint64_t features) override {
     SAVE_OR_CALL(OnReadRemoteExtendedFeaturesComplete, page_number, max_page_number, features);
   }
-  void OnDisconnection(ErrorCode reason) { SAVE_OR_CALL(OnDisconnection, reason); }
+  void OnDisconnection(ErrorCode reason) override { SAVE_OR_CALL(OnDisconnection, reason); }
 
 #undef SAVE_OR_CALL
 
-  void on_role_discovery_complete(CommandCompleteView view) {
+  void on_role_discovery_complete(const CommandCompleteView& view) {
     auto complete_view = RoleDiscoveryCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_role_discovery_complete with invalid packet");
@@ -178,7 +180,7 @@ public:
     OnRoleDiscoveryComplete(complete_view.GetCurrentRole());
   }
 
-  void on_read_link_policy_settings_complete(CommandCompleteView view) {
+  void on_read_link_policy_settings_complete(const CommandCompleteView& view) {
     auto complete_view = ReadLinkPolicySettingsCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_link_policy_settings_complete with invalid packet");
@@ -192,7 +194,7 @@ public:
     OnReadLinkPolicySettingsComplete(complete_view.GetLinkPolicySettings());
   }
 
-  void on_read_automatic_flush_timeout_complete(CommandCompleteView view) {
+  void on_read_automatic_flush_timeout_complete(const CommandCompleteView& view) {
     auto complete_view = ReadAutomaticFlushTimeoutCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_automatic_flush_timeout_complete with invalid packet");
@@ -207,7 +209,7 @@ public:
     OnReadAutomaticFlushTimeoutComplete(complete_view.GetFlushTimeout());
   }
 
-  void on_read_transmit_power_level_complete(CommandCompleteView view) {
+  void on_read_transmit_power_level_complete(const CommandCompleteView& view) {
     auto complete_view = ReadTransmitPowerLevelCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_transmit_power_level_complete with invalid packet");
@@ -218,10 +220,10 @@ public:
       log::error("Received on_read_transmit_power_level_complete with error code {}", error_code);
       return;
     }
-    OnReadTransmitPowerLevelComplete(complete_view.GetTransmitPowerLevel());
+    OnReadTransmitPowerLevelComplete(static_cast<int8_t>(complete_view.GetTransmitPowerLevel()));
   }
 
-  void on_read_link_supervision_timeout_complete(CommandCompleteView view) {
+  void on_read_link_supervision_timeout_complete(const CommandCompleteView& view) {
     auto complete_view = ReadLinkSupervisionTimeoutCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_link_supervision_timeout_complete with invalid packet");
@@ -236,7 +238,7 @@ public:
     OnReadLinkSupervisionTimeoutComplete(complete_view.GetLinkSupervisionTimeout());
   }
 
-  void on_read_failed_contact_counter_complete(CommandCompleteView view) {
+  void on_read_failed_contact_counter_complete(const CommandCompleteView& view) {
     auto complete_view = ReadFailedContactCounterCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_failed_contact_counter_complete with invalid packet");
@@ -250,7 +252,7 @@ public:
     OnReadFailedContactCounterComplete(complete_view.GetFailedContactCounter());
   }
 
-  void on_read_link_quality_complete(CommandCompleteView view) {
+  void on_read_link_quality_complete(const CommandCompleteView& view) {
     auto complete_view = ReadLinkQualityCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_link_quality_complete with invalid packet");
@@ -264,7 +266,7 @@ public:
     OnReadLinkQualityComplete(complete_view.GetLinkQuality());
   }
 
-  void on_read_afh_channel_map_complete(CommandCompleteView view) {
+  void on_read_afh_channel_map_complete(const CommandCompleteView& view) {
     auto complete_view = ReadAfhChannelMapCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_afh_channel_map_complete with invalid packet");
@@ -278,7 +280,7 @@ public:
     OnReadAfhChannelMapComplete(complete_view.GetAfhMode(), complete_view.GetAfhChannelMap());
   }
 
-  void on_read_rssi_complete(CommandCompleteView view) {
+  void on_read_rssi_complete(const CommandCompleteView& view) {
     auto complete_view = ReadRssiCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_rssi_complete with invalid packet");
@@ -289,22 +291,22 @@ public:
       log::error("Received on_read_rssi_complete with error code {}", error_code);
       return;
     }
-    OnReadRssiComplete(complete_view.GetRssi());
+    OnReadRssiComplete(static_cast<int8_t>(complete_view.GetRssi()));
   }
 
-  void on_read_remote_version_information_status(CommandStatusView view) {
+  void on_read_remote_version_information_status(const CommandStatusView& view) {
     log::assert_that(view.IsValid(), "Bad status packet!");
   }
 
-  void on_read_remote_supported_features_status(CommandStatusView view) {
+  void on_read_remote_supported_features_status(const CommandStatusView& view) {
     log::assert_that(view.IsValid(), "Bad status packet!");
   }
 
-  void on_read_remote_extended_features_status(CommandStatusView view) {
+  void on_read_remote_extended_features_status(const CommandStatusView& view) {
     log::assert_that(view.IsValid(), "Bad status packet!");
   }
 
-  void on_read_clock_complete(CommandCompleteView view) {
+  void on_read_clock_complete(const CommandCompleteView& view) {
     auto complete_view = ReadClockCompleteView::Create(view);
     if (!complete_view.IsValid()) {
       log::error("Received on_read_clock_complete with invalid packet");

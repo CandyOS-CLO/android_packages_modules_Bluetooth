@@ -27,6 +27,13 @@
 #include "stack/include/gap_api.h"
 
 namespace bluetooth {
+namespace hci {
+class LeAdvertisingManager;
+}
+namespace os {
+class Handler;
+}
+
 namespace shim {
 class EncKeyMaterialInterface {
 public:
@@ -40,7 +47,8 @@ void GetEncKeyMaterial();
 namespace legacy {
 void OnGetEncKeyMaterial(std::vector<uint8_t> temp, uint8_t attr_uuid);
 }
-void init_advertising_manager();
+void init_advertising_manager(hci::LeAdvertisingManager* le_advertising_manager,
+                              os::Handler* handler);
 EncKeyMaterialInterface* get_enc_key_material_instance();
 void init_enc_key_material_manager();
 

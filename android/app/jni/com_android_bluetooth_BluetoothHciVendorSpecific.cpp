@@ -55,7 +55,7 @@ static bool isJniCallbackReady() {
 class BluetoothHciVendorSpecificCallbacksImpl
     : public bluetooth::hci_vs::BluetoothHciVendorSpecificCallbacks {
 public:
-  ~BluetoothHciVendorSpecificCallbacksImpl() = default;
+  ~BluetoothHciVendorSpecificCallbacksImpl() override = default;
 
   void onCommandStatus(uint16_t ocf, uint8_t status, Cookie cookie) override {
     log::info("");
@@ -194,8 +194,8 @@ static void sendCommandNative(JNIEnv* env, jobject /* obj */, jint ocf, jbyteArr
     return;
   }
 
-  jbyte* pParameters = env->GetByteArrayElements(parametersArray, NULL);
-  jbyte* pUuid = env->GetByteArrayElements(uuidArray, NULL);
+  jbyte* pParameters = env->GetByteArrayElements(parametersArray, nullptr);
+  jbyte* pUuid = env->GetByteArrayElements(uuidArray, nullptr);
   if (pParameters && pUuid && env->GetArrayLength(uuidArray) == 16) {
     std::vector<uint8_t> parameters(
             reinterpret_cast<uint8_t*>(pParameters),

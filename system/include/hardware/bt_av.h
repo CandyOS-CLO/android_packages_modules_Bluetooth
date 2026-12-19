@@ -20,7 +20,6 @@
 #include <bluetooth/log.h>
 #include <bluetooth/types/address.h>
 #include <hardware/bluetooth.h>
-#include <bluetooth/types/address.h>
 
 #include <optional>
 #include <sstream>
@@ -38,6 +37,13 @@ typedef enum {
   BTAV_CONNECTION_STATE_CONNECTED,
   BTAV_CONNECTION_STATE_DISCONNECTING
 } btav_connection_state_t;
+
+// Must be kept in sync with BluetoothProfile.java
+typedef enum {
+  BTAV_CONNECTION_POLICY_UNKNOWN = -1,
+  BTAV_CONNECTION_POLICY_FORBIDDEN = 0,
+  BTAV_CONNECTION_POLICY_ALLOWED = 100,
+} btav_connection_policy_t;
 
 /* Bluetooth AV datapath states */
 typedef enum {
@@ -343,7 +349,7 @@ typedef struct {
 typedef struct {
   ::bluetooth::a2dp::CodecId codec_id;
   std::string name;
-  uint8_t media_codec_capabilites[20];
+  uint8_t media_codec_capabilities[AVDT_CODEC_SIZE];
   btav_a2dp_codec_config_t codec_capabilities;
   bool lossless;
 

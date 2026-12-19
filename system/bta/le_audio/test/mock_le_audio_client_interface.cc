@@ -72,8 +72,12 @@ void LeAudioClientInterface::Sink::SetPcmParameters(const PcmParameters&) {}
 void LeAudioClientInterface::Sink::SetRemoteDelay(uint16_t) {}
 void LeAudioClientInterface::Sink::StartSession() {}
 void LeAudioClientInterface::Sink::StopSession() {}
-void LeAudioClientInterface::Sink::ConfirmStreamingRequest() {}
+void LeAudioClientInterface::Sink::ConfirmSuspendRequest() {}
+void LeAudioClientInterface::Sink::ConfirmStreamingRequest(bool) {}
 void LeAudioClientInterface::Sink::CancelStreamingRequest() {}
+void LeAudioClientInterface::Sink::CancelStreamingRequestWithUnsupported() {}
+void LeAudioClientInterface::Sink::UpdateMetadataChanged(
+        ::bluetooth::le_audio::types::AseState&, int, int, const std::vector<uint8_t>&) {}
 void LeAudioClientInterface::Sink::StreamSuspended() {}
 void LeAudioClientInterface::Sink::SetCodecPriority(
         const ::bluetooth::le_audio::types::LeAudioCodecId&, int32_t) {}
@@ -92,15 +96,26 @@ LeAudioClientInterface::Sink::GetUnicastConfig(
         const ::bluetooth::le_audio::CodecManager::UnicastConfigurationRequirements&) const {
   return std::nullopt;
 }
+::bluetooth::le_audio::types::VendorDataPathConfiguration
+LeAudioClientInterface::Sink::GetVendorConfigureDataPathPayload(
+        std::vector<uint16_t>, ::bluetooth::le_audio::types::LeAudioContextType, bool, bool) {
+  return {};
+}
 void LeAudioClientInterface::Sink::SuspendedForReconfiguration() {}
 void LeAudioClientInterface::Sink::ReconfigurationComplete() {}
+void LeAudioClientInterface::Sink::NotifyNonSuspendedReconfigInitiated() {}
+void LeAudioClientInterface::Sink::NotifyNonSuspendedReconfigComplete() {}
 void LeAudioClientInterface::Source::Cleanup() {}
 void LeAudioClientInterface::Source::SetPcmParameters(const PcmParameters&) {}
 void LeAudioClientInterface::Source::SetRemoteDelay(uint16_t) {}
 void LeAudioClientInterface::Source::StartSession() {}
 void LeAudioClientInterface::Source::StopSession() {}
-void LeAudioClientInterface::Source::ConfirmStreamingRequest() {}
+void LeAudioClientInterface::Source::ConfirmSuspendRequest() {}
+void LeAudioClientInterface::Source::ConfirmStreamingRequest(bool) {}
 void LeAudioClientInterface::Source::CancelStreamingRequest() {}
+void LeAudioClientInterface::Source::CancelStreamingRequestWithUnsupported() {}
+void LeAudioClientInterface::Source::UpdateMetadataChanged(
+        ::bluetooth::le_audio::types::AseState&, int, int, const std::vector<uint8_t>&) {}
 void LeAudioClientInterface::Source::StreamSuspended() {}
 void LeAudioClientInterface::Source::SetCodecPriority(
         const ::bluetooth::le_audio::types::LeAudioCodecId&, int32_t) {}
@@ -108,6 +123,8 @@ void LeAudioClientInterface::Source::UpdateAudioConfigToHal(
         const ::bluetooth::le_audio::stream_config&) {}
 void LeAudioClientInterface::Source::SuspendedForReconfiguration() {}
 void LeAudioClientInterface::Source::ReconfigurationComplete() {}
+void LeAudioClientInterface::Source::NotifyNonSuspendedReconfigInitiated() {}
+void LeAudioClientInterface::Source::NotifyNonSuspendedReconfigComplete() {}
 size_t LeAudioClientInterface::Source::Write(const uint8_t*, uint32_t) { return 0; }
 size_t LeAudioClientInterface::Sink::Read(uint8_t*, uint32_t) { return 0; }
 bool LeAudioClientInterface::IsUnicastSinkAcquired() { return false; }

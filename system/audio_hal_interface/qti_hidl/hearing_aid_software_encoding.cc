@@ -16,10 +16,11 @@
 
 #define LOG_TAG "BTAudioClientHearingAid"
 
+#include <base/logging.h>
+#include <bluetooth/sysprop.h>
 #include "hearing_aid_software_encoding.h"
 
 #include "client_interface.h"
-#include "osi/include/properties.h"
 
 #define AUDIO_STREAM_OUTPUT_BUFFER_SZ (28 * 512)
 
@@ -261,7 +262,8 @@ namespace hearing_aid {
 
 bool is_hal_2_0_supported() {
   if (!is_configured) {
-    btaudio_hearing_aid_supported = osi_property_get_bool(BLUETOOTH_AUDIO_PROP_ENABLED, true);
+    btaudio_hearing_aid_supported =
+            bluetooth::os::GetSystemPropertyBool(BLUETOOTH_AUDIO_PROP_ENABLED, true);
     is_configured = true;
   }
   return btaudio_hearing_aid_supported;

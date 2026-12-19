@@ -26,10 +26,8 @@ cc_library_static {
         "com.android.bt",
     ],
     min_sdk_version: "36",
-    shared_libs: [
-        "libbase",
-    ],
     static_libs: [
+        "libbase",
         "libbluetooth_log",
     ],
 }

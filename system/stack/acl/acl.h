@@ -21,7 +21,9 @@
 #include <bluetooth/types/hci_role.h>
 #include <bluetooth/types/remote_version.h>
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -128,7 +130,7 @@ typedef struct tBTM_PM_RCB {
 } tBTM_PM_RCB;
 
 /* Structure returned with Role Switch information (in tBTM_CMPL_CB callback
- * function) in response to BTM_SwitchRoleToCentral call.
+ * function) in response to BTM_SwitchRole call.
  */
 typedef struct {
   RawAddress remote_bd_addr; /* Remote BD addr involved with the switch */
@@ -154,14 +156,13 @@ struct tBTM_PM_MCB {
   uint16_t handle_;
 };
 
-struct tACL_CONN {
+struct BtmLink {
   AclLinkSpec link_spec;
   tBLE_BD_ADDR active_addrt;
 
   bool in_use{false};
 
-  BD_FEATURES peer_le_features = {0};
-  bool peer_le_features_valid;
+  std::optional<BD_FEATURES> peer_le_features;
   BD_FEATURES peer_lmp_feature_pages[HCI_EXT_FEATURES_PAGE_MAX + 1];
   bool peer_lmp_feature_valid[HCI_EXT_FEATURES_PAGE_MAX + 1];
 
@@ -185,7 +186,7 @@ public:
 
   /* available when qll_features_state is
    * BTM_QLL_FEATURES_STATE_FEATURE_COMPLETE */
-  BD_FEATURES remote_qll_features;
+  uint8_t remote_qll_features[BD_FEATURES_LEN];
 
 public:
   uint16_t Handle() const { return hci_handle; }
@@ -229,6 +230,7 @@ public:
 
 public:
   BtmAclSwitchKeyState switch_role_state_ = BtmAclSwitchKeyState::kIdle;
+  tHCI_ROLE target_role_ = HCI_ROLE_CENTRAL;
 
 public:
   uint8_t sca; /* Sleep clock accuracy */
@@ -243,21 +245,25 @@ constexpr uint16_t kDefaultPacketTypeMask = HCI_PKT_TYPES_MASK_DH1 | HCI_PKT_TYP
                                             HCI_PKT_TYPES_MASK_DH3 | HCI_PKT_TYPES_MASK_DM3 |
                                             HCI_PKT_TYPES_MASK_DH5 | HCI_PKT_TYPES_MASK_DM5;
 
-struct tACL_CB {
+struct BtmLinkCb {
 private:
-  friend uint8_t btm_handle_to_acl_index(uint16_t hci_handle);
   friend void btm_acl_device_down(void);
   friend void btm_acl_encrypt_change(uint16_t handle, uint8_t status, uint8_t encr_enable);
 
   friend void DumpsysAcl(int fd);
   friend struct StackAclBtmAcl;
 
-  tACL_CONN acl_db[MAX_L2CAP_LINKS];
+  std::array<BtmLink, MAX_L2CAP_LINKS> links;
   tBTM_ROLE_SWITCH_CMPL switch_role_ref_data;
   uint16_t btm_acl_pkt_types_supported = kDefaultPacketTypeMask;
   tHCI_STATUS acl_disc_reason = HCI_ERR_UNDEFINED;
 
 public:
+  BtmLink* FindUnusedLink();
+  BtmLink* FindLinkByHandle(uint16_t handle);
+  BtmLink* FindLinkByAddress(const RawAddress& bda, tBT_TRANSPORT transport);
+  void ConsolidateLinkAddress(const RawAddress& identity_addr, const RawAddress& rpa);
+
   void SetDefaultPacketTypeMask(uint16_t packet_type_mask) {
     btm_acl_pkt_types_supported = packet_type_mask;
   }
@@ -266,14 +272,10 @@ public:
   void set_disconnect_reason(tHCI_STATUS reason) { acl_disc_reason = reason; }
   uint16_t DefaultPacketTypes() const { return btm_acl_pkt_types_supported; }
 
-  struct {
-    std::vector<tBTM_PM_STATUS_CBACK*> clients;
-  } link_policy;
-
   unsigned NumberOfActiveLinks() const {
     unsigned cnt = 0;
-    for (int i = 0; i < MAX_L2CAP_LINKS; i++) {
-      if (acl_db[i].InUse()) {
+    for (const auto& link : links) {
+      if (link.InUse()) {
         ++cnt;
       }
     }
@@ -282,8 +284,8 @@ public:
 
   unsigned NumberOfActiveBredrLinks() const {
     unsigned cnt = 0;
-    for (int i = 0; i < MAX_L2CAP_LINKS; i++) {
-      if ((acl_db[i].InUse()) && (acl_db[i].link_spec.transport == BT_TRANSPORT_BR_EDR)) {
+    for (const auto& link : links) {
+      if (link.InUse() && link.link_spec.transport == BT_TRANSPORT_BR_EDR) {
         ++cnt;
       }
     }
@@ -291,7 +293,7 @@ public:
   }
 };
 
-tACL_CONN* btm_acl_for_bda(const RawAddress& bd_addr, tBT_TRANSPORT transport);
+BtmLink* btm_acl_for_bda(const RawAddress& bd_addr, tBT_TRANSPORT transport);
 
 void btm_acl_encrypt_change(uint16_t handle, uint8_t status, uint8_t encr_enable);
 

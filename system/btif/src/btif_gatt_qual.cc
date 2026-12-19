@@ -56,11 +56,9 @@ using bluetooth::Uuid;
 uint16_t g_conn_id = 0;
 
 #define BTM_SEC_PROTO_L2CAP 0
-tGATT_IF Gatt_Register(Uuid& p_app_uuid128, stack::tGATT_CBACK* p_cb_info,
-                       bool eatt_support) {
-  tGATT_IF Gatt_if = 0;
-  Gatt_if = stack::appRegister(p_app_uuid128, "gatt_qual_service", p_cb_info,
-                          eatt_support);
+AppId Gatt_Register(Uuid& /* p_app_uuid128 */, stack::AppCallbacks* p_cb_info,
+                    bool eatt_support) {
+  AppId Gatt_if = stack::appRegister("gatt_qual_service", p_cb_info, eatt_support);
   printf("%s:: Gatt_if=%d\n", __FUNCTION__, Gatt_if);
   if (!get_security_client_interface().BTM_SetSecurityLevel(
           TRUE, "gatt_tool", BTM_SEC_PROTO_L2CAP, 0, 0x1f, 0, 0)) {
@@ -69,17 +67,12 @@ tGATT_IF Gatt_Register(Uuid& p_app_uuid128, stack::tGATT_CBACK* p_cb_info,
   }
   return Gatt_if;
 }
-void Gatt_Deregister(tGATT_IF gatt_if) {
+void Gatt_Deregister(AppId gatt_if) {
   stack::appDeregister(gatt_if);
   printf("%s:: \n", __FUNCTION__);
 }
 
-void Gatt_StartIf(tGATT_IF gatt_if) {
-  stack::appStartIf(gatt_if);
-  printf("%s::\n", __FUNCTION__);
-}
-
-bool Gatt_Connect(tGATT_IF gatt_if, RawAddress bd_addr, bool is_direct,
+bool Gatt_Connect(AppId gatt_if, RawAddress bd_addr, bool is_direct,
                   tBT_TRANSPORT transport) {
   bool Ret = 0;
   Ret = stack::leConnectionConnect(
@@ -96,14 +89,14 @@ tGATT_STATUS Gatt_Disconnect(uint16_t conn_id) {
   return Ret;
 }
 
-bool Gatt_Listen(tGATT_IF gatt_if, bool start, RawAddress& bd_addr) {
+bool Gatt_Listen(AppId gatt_if, bool start, RawAddress& bd_addr) {
   bool Ret = 0;
   return Ret;
 }
 // GATT Client APIs
 tGATT_STATUS Gatt_ConfigureMTU(uint16_t conn_id, uint16_t mtu) {
   tGATT_STATUS Ret = GATT_SUCCESS;
-  Ret = GATTC_ConfigureMTU(conn_id, mtu);
+  GATTC_ConfigureMTU(conn_id, mtu);
   printf("%s::Ret=%d, conn_id=%d, mtu=%d \n", __FUNCTION__, Ret, conn_id, mtu);
   return Ret;
 }
@@ -167,7 +160,6 @@ static const btgatt_test_interface_t btgatt_testInterface = {
     sizeof(btgatt_test_interface_t),
     Gatt_Register,
     Gatt_Deregister,
-    Gatt_StartIf,
     Gatt_Connect,
     Gatt_Disconnect,
     Gatt_Listen,

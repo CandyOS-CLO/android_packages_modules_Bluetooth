@@ -38,6 +38,7 @@
 #include <com_android_bluetooth_flags.h>
 
 #include <cstdint>
+#include <utility>
 
 #include "btm_iso_api.h"
 #include "hci/hci_packets.h"
@@ -87,7 +88,7 @@ static void btu_hcif_sec_link_key_request(const uint8_t* p);
 static void btu_hcif_sec_rmt_host_support_feat_evt(const uint8_t* p);
 static void btu_hcif_proc_sp_req_evt(tBTM_SP_EVT event, const uint8_t* p);
 static void btu_hcif_rem_oob_req(const uint8_t* p);
-static void btu_hcif_simple_pair_complete(const uint8_t* p);
+static void btu_hcif_simple_pairing_complete(const uint8_t* p);
 static void btu_hcif_proc_sp_req_evt(const tBTM_SP_EVT event, const uint8_t* p);
 static void btu_hcif_create_conn_cancel_complete(bluetooth::hci::CommandCompleteView view);
 static void btu_hcif_read_local_oob_complete(bluetooth::hci::CommandCompleteView view);
@@ -175,7 +176,7 @@ static void btu_hcif_log_event_metrics(uint8_t evt_code, const uint8_t* p_event)
       STREAM_TO_UINT8(key_sched_enabled, p_event);
       STREAM_TO_UINT8(key_sched_debug_flag, p_event);
       bluetooth::metrics::LogMetricClassicPairingEvent(bda, handle, cmd, evt_code, status, reason,
-                                                    encryption_enabled);
+                                                       encryption_enabled);
       break;
     }
     case HCI_ESCO_CONNECTION_COMP_EVT: {
@@ -213,10 +214,8 @@ static void btu_hcif_log_event_metrics(uint8_t evt_code, const uint8_t* p_event)
     case HCI_DISCONNECTION_COMP_EVT:     // EventCode::DISCONNECTION_COMPLETE
     case HCI_RMT_NAME_REQUEST_COMP_EVT:  // EventCode::REMOTE_NAME_REQUEST_COMPLETE
     default:
-      log::error(
-              "Unexpectedly received event_code:0x{:02x} that should not be "
-              "handled here",
-              evt_code);
+      log::error("Unexpectedly received event_code:0x{:02x} that should not be handled here",
+                 evt_code);
       break;
   }
 }
@@ -321,7 +320,7 @@ static void btu_hcif_process_event(uint8_t /* controller_id */, const BT_HDR* p_
       btu_hcif_rem_oob_req(p);
       break;
     case HCI_SIMPLE_PAIRING_COMPLETE_EVT:
-      btu_hcif_simple_pair_complete(p);
+      btu_hcif_simple_pairing_complete(p);
       break;
     case HCI_USER_PASSKEY_NOTIFY_EVT:
       btu_hcif_proc_sp_req_evt(BTM_SP_KEY_NOTIF_EVT, p);
@@ -345,13 +344,15 @@ static void btu_hcif_process_event(uint8_t /* controller_id */, const BT_HDR* p_
 
         case HCI_BLE_CIS_EST_EVT:
         case HCI_BLE_CIS_EST_EVT_V2:
-        case HCI_BLE_CIS_EST_EVT_V3:
         case HCI_BLE_CREATE_BIG_CPL_EVT:
         case HCI_BLE_TERM_BIG_CPL_EVT:
         case HCI_BLE_CIS_REQ_EVT:
         case HCI_BLE_BIG_SYNC_EST_EVT:
         case HCI_BLE_BIG_SYNC_LOST_EVT:
+        case HCI_BLE_CIS_EST_EVT_V3:
         case HCI_BLE_CREATE_BIG_CPL_EVT_V2:
+        case HCI_BLE_CIS_UPDATE_EVT:
+        case HCI_BLE_UPDATE_CIG_PERIPHERAL_REQUEST_EVT:
           IsoManager::GetInstance()->HandleHciEvent(sub_code, p, ble_evt_len);
           break;
 
@@ -384,10 +385,8 @@ static void btu_hcif_process_event(uint8_t /* controller_id */, const BT_HDR* p_
     case HCI_DISCONNECTION_COMP_EVT:      // EventCode::DISCONNECTION_COMPLETE
     case HCI_RMT_NAME_REQUEST_COMP_EVT:   // EventCode::REMOTE_NAME_REQUEST_COMPLETE
     default:
-      log::error(
-              "Unexpectedly received event_code:0x{:02x} that should not be "
-              "handled here",
-              hci_evt_code);
+      log::error("Unexpectedly received event_code:0x{:02x} that should not be handled here",
+                 hci_evt_code);
       break;
   }
 }
@@ -607,11 +606,11 @@ void btu_hcif_send_cmd(uint8_t /* controller_id */, const BT_HDR* p_buf) {
   stream++;
   btu_hcif_log_command_metrics(opcode, stream, android::bluetooth::hci::STATUS_UNKNOWN, false);
 
-  bluetooth::shim::hci_layer_get_interface()->transmit_command(p_buf, btu_hcif_command_complete_evt,
-                                                               btu_hcif_command_status_evt, NULL);
+  bluetooth::shim::hci_layer_get_interface()->transmit_command(
+          p_buf, btu_hcif_command_complete_evt, btu_hcif_command_status_evt, nullptr);
 }
 
-using hci_cmd_cb = base::OnceCallback<void(bluetooth::hci::CommandCompleteView)>;
+using hci_cmd_cb = base::OnceCallback<void(const bluetooth::hci::CommandCompleteView&)>;
 
 struct cmd_with_cb_data {
   hci_cmd_cb cb;
@@ -624,7 +623,7 @@ static void cmd_with_cb_data_init(cmd_with_cb_data* cb_wrapper) {
 static void cmd_with_cb_data_cleanup(cmd_with_cb_data* cb_wrapper) { cb_wrapper->cb.~hci_cmd_cb(); }
 
 template <typename T>
-static void log_classic_pairing_event_status_only(bluetooth::hci::CommandCompleteView view,
+static void log_classic_pairing_event_status_only(const bluetooth::hci::CommandCompleteView& view,
                                                   uint16_t opcode) {
   auto complete_view = T::Create(view);
   if (!complete_view.IsValid()) {
@@ -639,8 +638,8 @@ static void log_classic_pairing_event_status_only(bluetooth::hci::CommandComplet
 }
 
 template <typename T>
-static void log_classic_pairing_event_status_bd_addr(bluetooth::hci::CommandCompleteView view,
-                                                     uint16_t opcode) {
+static void log_classic_pairing_event_status_bd_addr(
+        const bluetooth::hci::CommandCompleteView& view, uint16_t opcode) {
   auto complete_view = T::Create(view);
   if (!complete_view.IsValid()) {
     log::error("Invalid complete_view for op_code 0x{:04x}", opcode);
@@ -660,7 +659,7 @@ static void log_classic_pairing_event_status_bd_addr(bluetooth::hci::CommandComp
  * @param p_return_params pointer to returned parameter after parameter length
  *                        field
  */
-static void btu_hcif_log_command_complete_metrics(bluetooth::hci::CommandCompleteView view) {
+static void btu_hcif_log_command_complete_metrics(const bluetooth::hci::CommandCompleteView& view) {
   uint16_t opcode = static_cast<uint16_t>(view.GetCommandOpCode());
 
   switch (opcode) {
@@ -741,8 +740,8 @@ static void btu_hcif_log_command_complete_metrics(bluetooth::hci::CommandComplet
   }
 }
 
-static void btu_hcif_command_complete_evt_with_cb_on_task(bluetooth::hci::CommandCompleteView view,
-                                                          void* context) {
+static void btu_hcif_command_complete_evt_with_cb_on_task(
+        const bluetooth::hci::CommandCompleteView& view, void* context) {
   if (!view.IsValid()) {
     log::error("Invalid command complete view");
     return;
@@ -751,7 +750,7 @@ static void btu_hcif_command_complete_evt_with_cb_on_task(bluetooth::hci::Comman
   btu_hcif_log_command_complete_metrics(view);
 
   cmd_with_cb_data* cb_wrapper = (cmd_with_cb_data*)context;
-  std::move(cb_wrapper->cb).Run(std::move(view));
+  std::move(cb_wrapper->cb).Run(view);
   cmd_with_cb_data_cleanup(cb_wrapper);
   osi_free(cb_wrapper);
 }
@@ -792,7 +791,7 @@ static void btu_hcif_command_status_evt_with_cb_on_task(uint8_t status, BT_HDR* 
   }
 
   cmd_with_cb_data* cb_wrapper = (cmd_with_cb_data*)context;
-  std::move(cb_wrapper->cb).Run(std::move(command_complete_view));
+  std::move(cb_wrapper->cb).Run(command_complete_view);
   cmd_with_cb_data_cleanup(cb_wrapper);
   osi_free(cb_wrapper);
 
@@ -899,7 +898,8 @@ static void btu_hcif_encryption_change_evt_v2(uint8_t* p) {
   STREAM_TO_UINT8(encr_enable, p);
   STREAM_TO_UINT8(key_size, p);
 
-  btm_sec_encryption_change_evt(handle, static_cast<tHCI_STATUS>(status), encr_enable, key_size, 0, 0, 0);
+  btm_sec_encryption_change_evt(handle, static_cast<tHCI_STATUS>(status), encr_enable, key_size, 0,
+                                0, 0);
 }
 
 /*******************************************************************************
@@ -911,7 +911,7 @@ static void btu_hcif_encryption_change_evt_v2(uint8_t* p) {
  * Returns          void
  *
  ******************************************************************************/
- static void btu_hcif_encryption_change_evt_v3(uint8_t* p) {
+static void btu_hcif_encryption_change_evt_v3(uint8_t* p) {
   uint8_t status;
   uint16_t handle;
   uint8_t encr_enable;
@@ -928,7 +928,8 @@ static void btu_hcif_encryption_change_evt_v2(uint8_t* p) {
   STREAM_TO_UINT8(key_sched_enabled, p);
   STREAM_TO_UINT8(key_sched_debug_flag, p);
 
-  btm_sec_encryption_change_evt(handle, static_cast<tHCI_STATUS>(status), encr_enable, key_size, mic_length, key_sched_enabled, key_sched_debug_flag);
+  btm_sec_encryption_change_evt(handle, static_cast<tHCI_STATUS>(status), encr_enable, key_size,
+                                mic_length, key_sched_enabled, key_sched_debug_flag);
 }
 
 /*******************************************************************************
@@ -1025,15 +1026,15 @@ static void btu_hcif_hdl_command_complete(bluetooth::hci::CommandCompleteView vi
       break;
 
     case HCI_CREATE_CONNECTION_CANCEL:
-      btu_hcif_create_conn_cancel_complete(std::move(view));
+      btu_hcif_create_conn_cancel_complete(view);
       break;
 
     case HCI_READ_LOCAL_OOB_DATA:
-      btu_hcif_read_local_oob_complete(std::move(view));
+      btu_hcif_read_local_oob_complete(view);
       break;
 
     case HCI_READ_LOCAL_OOB_EXTENDED_DATA:
-      btu_hcif_read_local_oob_extended_complete(std::move(view));
+      btu_hcif_read_local_oob_extended_complete(view);
       break;
 
     case HCI_READ_INQ_TX_POWER_LEVEL:
@@ -1215,10 +1216,8 @@ static void btu_hcif_hdl_command_status(uint16_t opcode, uint8_t status, const u
       break;
 
     default:
-      log::error(
-              "Command status for opcode:0x{:02x} should not be handled here "
-              "status:{}",
-              opcode, hci_status_code_text(hci_status));
+      log::error("Command status for opcode:0x{:02x} should not be handled here status:{}", opcode,
+                 hci_status_code_text(hci_status));
   }
 }
 
@@ -1306,12 +1305,12 @@ void btu_hcif_rem_oob_req(const uint8_t* p) {
   STREAM_TO_BDADDR(bda, p);
   btm_rem_oob_req(bda);
 }
-void btu_hcif_simple_pair_complete(const uint8_t* p) {
+void btu_hcif_simple_pairing_complete(const uint8_t* p) {
   RawAddress bd_addr;
   uint8_t status;
   status = *p++;
   STREAM_TO_BDADDR(bd_addr, p);
-  btm_simple_pair_complete(bd_addr, status);
+  btm_simple_pairing_complete(bd_addr, status);
 }
 void btu_hcif_sec_rmt_host_support_feat_evt(const uint8_t* p) {
   RawAddress bd_addr; /* peer address */
@@ -1342,7 +1341,7 @@ void btu_hcif_proc_sp_req_evt(tBTM_SP_EVT event, const uint8_t* p) {
   btm_proc_sp_req_evt(event, bda, value);
 }
 void btu_hcif_create_conn_cancel_complete(bluetooth::hci::CommandCompleteView view) {
-  auto complete_view = bluetooth::hci::CreateConnectionCancelCompleteView::Create(view);
+  auto complete_view = bluetooth::hci::CreateConnectionCancelCompleteView::Create(std::move(view));
   if (!complete_view.IsValid()) {
     log::error("Invalid complete_view");
     return;
@@ -1353,7 +1352,8 @@ void btu_hcif_create_conn_cancel_complete(bluetooth::hci::CommandCompleteView vi
 }
 void btu_hcif_read_local_oob_complete(bluetooth::hci::CommandCompleteView view) {
   tBTM_SP_LOC_OOB evt_data = {};
-  auto read_local_oob_complete_view = bluetooth::hci::ReadLocalOobDataCompleteView::Create(view);
+  auto read_local_oob_complete_view =
+          bluetooth::hci::ReadLocalOobDataCompleteView::Create(std::move(view));
   if (!read_local_oob_complete_view.IsValid()) {
     log::error("Invalid read_local_oob_complete_view");
     return;
@@ -1371,7 +1371,7 @@ void btu_hcif_read_local_oob_complete(bluetooth::hci::CommandCompleteView view) 
 
 void btu_hcif_read_local_oob_extended_complete(bluetooth::hci::CommandCompleteView view) {
   auto read_local_oob_extended_complete_view =
-          bluetooth::hci::ReadLocalOobExtendedDataCompleteView::Create(view);
+          bluetooth::hci::ReadLocalOobExtendedDataCompleteView::Create(std::move(view));
   if (!read_local_oob_extended_complete_view.IsValid()) {
     log::error("Invalid read_local_oob_extended_complete_view");
     return;
@@ -1495,7 +1495,7 @@ static void btu_hcif_encryption_key_refresh_cmpl_evt(uint8_t* p) {
   STREAM_TO_UINT16(handle, p);
 
   // V1: no MIC length or key schedule fields available
-  btm_sec_encryption_key_refresh_complete(handle, static_cast<tHCI_STATUS>(status), 0 /* mic_length */, 0 /* key_sched_enabled */, 0 /* key_sched_debug_flag */);
+  btm_sec_encryption_key_refresh_complete(handle, static_cast<tHCI_STATUS>(status), 0, 0, 0);
 }
 
 static void btu_hcif_encryption_key_refresh_cmpl_evt_v2(uint8_t* p) {
@@ -1511,7 +1511,8 @@ static void btu_hcif_encryption_key_refresh_cmpl_evt_v2(uint8_t* p) {
   STREAM_TO_UINT8(key_sched_enabled, p);
   STREAM_TO_UINT8(key_sched_debug_flag, p);
 
-  btm_sec_encryption_key_refresh_complete(handle, static_cast<tHCI_STATUS>(status), mic_length, key_sched_enabled, key_sched_debug_flag);
+  btm_sec_encryption_key_refresh_complete(handle, static_cast<tHCI_STATUS>(status), mic_length,
+                                          key_sched_enabled, key_sched_debug_flag);
 }
 
 /**********************************************

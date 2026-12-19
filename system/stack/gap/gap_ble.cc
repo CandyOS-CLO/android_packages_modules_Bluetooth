@@ -21,18 +21,20 @@
  ******************************************************************************/
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
-#include <com_android_bluetooth_flags.h>
 #include <bluetooth/types/bt_transport.h>
 #include <bluetooth/types/uuid.h>
 #include <com_android_bluetooth_flags.h>
 #include <string.h>
 
 #include <array>
+#include <optional>
 #include <queue>
+#include <vector>
 
 #include "bta/include/bta_gatt_api.h"
-#include "btif/include/btif_config.h"
+#include <bluetooth/storage/btif_config.h>
 #include "btif/include/btif_storage.h"
 #include "btm_dev.h"
 #include "btm_int_types.h"
@@ -58,7 +60,6 @@
 
 using bluetooth::Uuid;
 using namespace bluetooth;
-using stack::tGATT_REQ_CBACK;
 extern tBTM_CB btm_cb;
 
 void btm_ble_read_enc_key_cmpl(bool status, const RawAddress& bda, uint16_t length, char* p_data);
@@ -104,7 +105,7 @@ typedef struct {
   tGAP_BLE_ATTR_VALUE attr_value;
 } tGAP_ATTR;
 
-static void client_connect_cback(tGATT_IF, const RawAddress&, tCONN_ID, bool, tGATT_DISCONN_REASON,
+static void client_connect_cback(AppId, const RawAddress&, tCONN_ID, bool, tGATT_DISCONN_REASON,
                                  tBT_TRANSPORT);
 static void client_cmpl_cback(tCONN_ID, tGATTC_OPTYPE, tGATT_STATUS, tGATT_CL_COMPLETE*);
 void client_disc_res_cback(uint16_t, tGATT_DISC_TYPE, tGATT_DISC_RES*);
@@ -122,7 +123,7 @@ static void gap_write_characteristic_or_descriptor_cback(tCONN_ID conn_id, uint3
                                                          uint8_t* value, uint16_t len);
 static void gap_exec_write_cback(tCONN_ID conn_id, uint32_t trans_id, const RawAddress& remote_bda,
                                  tGATT_EXEC_FLAG exec_write);
-static void gap_mtu_changed_cback(tCONN_ID conn_id, const RawAddress& remote_bda, uint16_t mtu);
+static void gap_mtu_changed_cback(tCONN_ID conn_id, uint16_t mtu, tGATT_STATUS status);
 static void gap_conf_cback(tCONN_ID conn_id, uint32_t trans_id, const RawAddress& remote_bda);
 
 static stack::tGATT_REQ_CBACK gap_req_cback = {
@@ -131,16 +132,16 @@ static stack::tGATT_REQ_CBACK gap_req_cback = {
         .write_characteristic_cb = gap_write_characteristic_or_descriptor_cback,
         .write_descriptor_cb = gap_write_characteristic_or_descriptor_cback,
         .exec_write_cb = gap_exec_write_cback,
-        .mtu_changed_cb = gap_mtu_changed_cback,
         .conf_cb = gap_conf_cback,
 };
 
-stack::tGATT_CBACK gap_cback = {
+stack::AppCallbacks gap_cback = {
         .p_conn_cb = client_connect_cback,
         .p_cmpl_cb = client_cmpl_cback,
         .p_disc_res_cb = client_disc_res_cback,
         .p_disc_cmpl_cb = client_disc_cmpl_cback,
         .p_req_cb = &gap_req_cback,
+        .p_mtu_changed_cb = gap_mtu_changed_cback,
         .p_enc_cmpl_cb = nullptr,
         .p_congestion_cb = nullptr,
         .p_phy_update_cb = nullptr,
@@ -154,7 +155,7 @@ constexpr int GAP_MAX_CHAR_NUM = 6;
 std::vector<tGAP_CLCB> gap_clcbs;
 /* LE GAP attribute database */
 std::array<tGAP_ATTR, GAP_MAX_CHAR_NUM> gatt_attr;
-tGATT_IF gatt_if;
+AppId app_id;
 
 /** returns LCB with matching bd address, or nullptr */
 static tGAP_CLCB* find_clcb_by_bd_addr(const RawAddress& bda) {
@@ -204,7 +205,7 @@ static void clcb_dealloc(tGAP_CLCB& clcb) {
 static tGATT_STATUS read_attr_value(uint16_t handle, tGATT_VALUE* p_value, bool is_long) {
   uint8_t* p = p_value->value;
   uint16_t offset = p_value->offset;
-  uint8_t* p_dev_name = NULL;
+  uint8_t* p_dev_name = nullptr;
 
   for (const tGAP_ATTR& db_attr : gatt_attr) {
     const tGAP_BLE_ATTR_VALUE& attr_value = db_attr.attr_value;
@@ -247,8 +248,8 @@ static tGATT_STATUS read_attr_value(uint16_t handle, tGATT_VALUE* p_value, bool 
           }
           break;
 
-        case GATT_UUID_GAP_ICON:
-          UINT16_TO_STREAM(p, attr_value.icon);
+        case GATT_UUID_GAP_APPEARANCE:
+          UINT16_TO_STREAM(p, attr_value.appearance);
           p_value->len = 2;
           break;
 
@@ -335,8 +336,7 @@ static void gap_exec_write_cback(tCONN_ID /*conn_id*/, uint32_t /*trans_id*/,
   log::verbose("Ignore GATTS_REQ_TYPE_WRITE_EXEC");
 }
 
-static void gap_mtu_changed_cback(tCONN_ID /*conn_id*/, const RawAddress& /*remote_bda*/,
-                                  uint16_t mtu) {
+static void gap_mtu_changed_cback(tCONN_ID, uint16_t mtu, tGATT_STATUS) {
   log::verbose("Get MTU exchange new mtu size: {}", mtu);
 }
 
@@ -384,7 +384,7 @@ static bool send_cl_read_request(tGAP_CLCB& clcb) {
   param.service.uuid = Uuid::From16Bit(uuid);
   param.service.s_handle = 1;
   param.service.e_handle = 0xFFFF;
-  param.service.auth_req = 0;
+  param.service.auth_req = tGATT_AUTH_REQ::NONE;
 
   if (btm_cb.encrypted_advertising_data_supported) {
     log::verbose(": req handle: 0x{:04x} ,  UUID: 0x{:04x}", req.handle, uuid);
@@ -448,7 +448,7 @@ static void cl_op_cmpl(tGAP_CLCB& clcb, bool status, uint16_t len, uint8_t* p_na
   uint16_t op = clcb.cl_op_uuid;
 
   clcb.cl_op_uuid = 0;
-  clcb.p_cback = NULL;
+  clcb.p_cback = nullptr;
 
   if (p_cback && op) {
     (*p_cback)(status, clcb.bda, len, (char*)p_name);
@@ -486,10 +486,10 @@ static void call_pending_gap_name_callback(tGAP_CLCB& clcb, bool status, uint16_
 }
 
 /** Client connection callback */
-static void client_connect_cback(tGATT_IF, const RawAddress& bda, tCONN_ID conn_id, bool connected,
+static void client_connect_cback(AppId, const RawAddress& bda, tCONN_ID conn_id, bool connected,
                                  tGATT_DISCONN_REASON /* reason */, tBT_TRANSPORT) {
   tGAP_CLCB* p_clcb = find_clcb_by_bd_addr(bda);
-  if (p_clcb == NULL) {
+  if (p_clcb == nullptr) {
     log::info("No active GAP service found for peer:{} callback:{}", bda,
               (connected) ? "Connected" : "Disconnected");
     return;
@@ -508,8 +508,8 @@ static void client_connect_cback(tGATT_IF, const RawAddress& bda, tCONN_ID conn_
   } else {
     log::warn("Disconnected GAP from remote device");
     p_clcb->connected = false;
-    cl_op_cmpl(*p_clcb, false, 0, NULL);
-    call_pending_gap_name_callback(*p_clcb, false, 0, NULL);
+    cl_op_cmpl(*p_clcb, false, 0, nullptr);
+    call_pending_gap_name_callback(*p_clcb, false, 0, nullptr);
     /* clean up clcb */
     clcb_dealloc(*p_clcb);
   }
@@ -589,7 +589,7 @@ static void client_cmpl_cback(tCONN_ID conn_id, tGATTC_OPTYPE op, tGATT_STATUS s
   uint16_t len;
   uint8_t* pp;
 
-  if (p_clcb == NULL) {
+  if (p_clcb == nullptr) {
     return;
   }
 
@@ -603,7 +603,7 @@ static void client_cmpl_cback(tCONN_ID conn_id, tGATTC_OPTYPE op, tGATT_STATUS s
   }
 
   if (status != GATT_SUCCESS) {
-    cl_op_cmpl(*p_clcb, false, 0, NULL);
+    cl_op_cmpl(*p_clcb, false, 0, nullptr);
     return;
   }
 
@@ -616,13 +616,13 @@ static void client_cmpl_cback(tCONN_ID conn_id, tGATTC_OPTYPE op, tGATT_STATUS s
       STREAM_TO_UINT16(latency, pp);
       STREAM_TO_UINT16(tout, pp);
 
-      get_btm_client_interface().ble.BTM_BleSetPrefConnParams(p_clcb->bda, min, max, latency, tout);
+      get_btm_client_interface().ble.BTM_BleSetPpcp(p_clcb->bda, min, max, latency, tout);
       /* release the connection here */
-      cl_op_cmpl(*p_clcb, true, 0, NULL);
+      cl_op_cmpl(*p_clcb, true, 0, nullptr);
       break;
 
     case GATT_UUID_GAP_DEVICE_NAME:
-      len = (uint16_t)strlen((char*)pp);
+      len = (uint16_t)strnlen((char*)pp, sizeof(p_data->att_value.value));
       if (len > GAP_CHAR_DEV_NAME_SIZE) {
         len = GAP_CHAR_DEV_NAME_SIZE;
       }
@@ -633,7 +633,7 @@ static void client_cmpl_cback(tCONN_ID conn_id, tGATTC_OPTYPE op, tGATT_STATUS s
       cl_op_cmpl(*p_clcb, true, 1, pp);
       break;
 
-    case GATT_UUID_GAP_ICON:
+    case GATT_UUID_GAP_APPEARANCE:
       cl_op_cmpl(*p_clcb, true, p_data->att_value.len, pp);
       break;
 
@@ -669,21 +669,21 @@ static void client_cmpl_cback(tCONN_ID conn_id, tGATTC_OPTYPE op, tGATT_STATUS s
 
 static bool accept_client_operation(const RawAddress& peer_bda, uint16_t uuid,
                                     tGAP_BLE_CMPL_CBACK* p_cback) {
-  if (p_cback == NULL && uuid != GATT_UUID_GAP_PREF_CONN_PARAM) {
+  if (p_cback == nullptr && uuid != GATT_UUID_GAP_PREF_CONN_PARAM) {
     return false;
   }
 
   tGAP_CLCB* p_clcb = find_clcb_by_bd_addr(peer_bda);
-  if (p_clcb == NULL) {
+  if (p_clcb == nullptr) {
     p_clcb = clcb_alloc(peer_bda);
   }
 
-  if (GATT_GetConnIdIfConnected(gatt_if, peer_bda, &p_clcb->conn_id, BT_TRANSPORT_LE)) {
+  if (GATT_GetConnIdIfConnected(app_id, peer_bda, &p_clcb->conn_id, BT_TRANSPORT_LE)) {
     p_clcb->connected = true;
   }
 
-  if (!stack::leConnectionConnect(gatt_if, p_clcb->bda, BLE_ADDR_PUBLIC, BTM_BLE_OPPORTUNISTIC, 0,
-                                  false, com_android_bluetooth_flags_gatt_conn_settings())) {
+  if (!stack::leConnectionConnect(app_id, p_clcb->bda, BLE_ADDR_PUBLIC, BTM_BLE_OPPORTUNISTIC,
+                                  false, true)) {
     return false;
   }
 
@@ -704,12 +704,12 @@ bool accept_client_operation(const RawAddress& peer_bda, uint16_t uuid, uint16_t
     p_clcb = clcb_alloc(peer_bda);
   }
 
-  if (GATT_GetConnIdIfConnected(gatt_if, peer_bda, &p_clcb->conn_id, BT_TRANSPORT_LE)) {
+  if (GATT_GetConnIdIfConnected(app_id, peer_bda, &p_clcb->conn_id, BT_TRANSPORT_LE)) {
     p_clcb->connected = true;
   }
 
-  if (!stack::leConnectionConnect(gatt_if, p_clcb->bda, BLE_ADDR_PUBLIC, BTM_BLE_OPPORTUNISTIC,
-                                  0, false, com_android_bluetooth_flags_gatt_conn_settings())) {
+  if (!stack::leConnectionConnect(app_id, p_clcb->bda, BLE_ADDR_PUBLIC, BTM_BLE_OPPORTUNISTIC,
+                                  false, true)) {
     return false;
   }
 
@@ -772,6 +772,20 @@ void gap_cl_get_enc_key_info(tGAP_CLCB* p_clcb) {
 }
 }  // namespace
 
+LeAppearance gap_get_local_appearance(void) {
+  // Returns 0 (LE_APPEARANCE_UNKNOWN) by default if unset or malformed.
+  uint32_t appearance_val = android::sysprop::bluetooth::Ble::gap_appearance();
+
+  if (appearance_val <= 0xFFFF) {
+    LeAppearance appearance = static_cast<LeAppearance>(appearance_val);
+    log::info("Local LE appearance is 0x{:04x}", appearance);
+    return appearance;
+  }
+
+  log::warn("LE appearance sysprop has invalid format");
+  return LE_APPEARANCE_UNKNOWN;
+}
+
 /*******************************************************************************
  *
  * Function         gap_attr_db_init
@@ -782,19 +796,13 @@ void gap_cl_get_enc_key_info(tGAP_CLCB* p_clcb) {
  *
  ******************************************************************************/
 void gap_attr_db_init(void) {
-  /* Fill our internal UUID with a fixed pattern 0x82 */
-  std::array<uint8_t, Uuid::kNumBytes128> tmp;
-  tmp.fill(0x82);
-  Uuid app_uuid = Uuid::From128BitBE(tmp);
   gatt_attr.fill({});
 
-  gatt_if = stack::appRegister(app_uuid, "Gap", &gap_cback, false);
-
-  stack::appStartIf(gatt_if);
+  app_id = stack::appRegister("Gap", &gap_cback, false);
 
   Uuid svc_uuid = Uuid::From16Bit(UUID_SERVCLASS_GAP_SERVER);
   Uuid name_uuid = Uuid::From16Bit(GATT_UUID_GAP_DEVICE_NAME);
-  Uuid icon_uuid = Uuid::From16Bit(GATT_UUID_GAP_ICON);
+  Uuid appearance_uuid = Uuid::From16Bit(GATT_UUID_GAP_APPEARANCE);
   Uuid addr_res_uuid = Uuid::From16Bit(GATT_UUID_GAP_CENTRAL_ADDR_RESOL);
   Uuid cccd_uuid = Uuid::From16Bit(GATT_UUID_CHAR_CLIENT_CONFIG);
 
@@ -809,7 +817,7 @@ void gap_attr_db_init(void) {
              .type = BTGATT_DB_CHARACTERISTIC,
              .properties = GATT_CHAR_PROP_BIT_READ,
              .permissions = GATT_PERM_READ_IF_ENCRYPTED_OR_DISCOVERABLE},
-            {.uuid = icon_uuid,
+            {.uuid = appearance_uuid,
              .type = BTGATT_DB_CHARACTERISTIC,
              .properties = GATT_CHAR_PROP_BIT_READ,
              .permissions = GATT_PERM_READ},
@@ -834,13 +842,19 @@ void gap_attr_db_init(void) {
     };
 
     /* Add a GAP service */
-    GATTS_AddService(gatt_if, service, sizeof(service) / sizeof(btgatt_db_element_t));
+    if (GATTS_AddService(app_id, service, sizeof(service) / sizeof(btgatt_db_element_t)) !=
+        GATT_SERVICE_STARTED) {
+      log::warn("Unable to add GATT services app_id:{}", app_id);
+    }
 
     gatt_attr[0].uuid = GATT_UUID_GAP_DEVICE_NAME;
     gatt_attr[0].handle = service[1].attribute_handle;
 
-    gatt_attr[1].uuid = GATT_UUID_GAP_ICON;
+    gatt_attr[1].uuid = GATT_UUID_GAP_APPEARANCE;
     gatt_attr[1].handle = service[2].attribute_handle;
+    if (com_android_bluetooth_flags_le_appearance_sysprop()) {
+      gatt_attr[1].attr_value.appearance = gap_get_local_appearance();
+    }
 
     gatt_attr[2].uuid = GATT_UUID_GAP_CENTRAL_ADDR_RESOL;
     gatt_attr[2].handle = service[3].attribute_handle;
@@ -871,7 +885,7 @@ void gap_attr_db_init(void) {
                                     .type = BTGATT_DB_CHARACTERISTIC,
                                     .properties = GATT_CHAR_PROP_BIT_READ,
                                     .permissions = GATT_PERM_READ_IF_ENCRYPTED_OR_DISCOVERABLE},
-                                   {.uuid = icon_uuid,
+                                   {.uuid = appearance_uuid,
                                     .type = BTGATT_DB_CHARACTERISTIC,
                                     .properties = GATT_CHAR_PROP_BIT_READ,
                                     .permissions = GATT_PERM_READ},
@@ -889,16 +903,19 @@ void gap_attr_db_init(void) {
   };
 
   /* Add a GAP service */
-  if (GATTS_AddService(gatt_if, service, sizeof(service) / sizeof(btgatt_db_element_t)) !=
+  if (GATTS_AddService(app_id, service, sizeof(service) / sizeof(btgatt_db_element_t)) !=
       GATT_SERVICE_STARTED) {
-    log::warn("Unable to add GATT services gatt_if:{}", gatt_if);
+    log::warn("Unable to add GATT services app_id:{}", app_id);
   }
 
   gatt_attr[0].uuid = GATT_UUID_GAP_DEVICE_NAME;
   gatt_attr[0].handle = service[1].attribute_handle;
 
-  gatt_attr[1].uuid = GATT_UUID_GAP_ICON;
+  gatt_attr[1].uuid = GATT_UUID_GAP_APPEARANCE;
   gatt_attr[1].handle = service[2].attribute_handle;
+  if (com_android_bluetooth_flags_le_appearance_sysprop()) {
+    gatt_attr[1].attr_value.appearance = gap_get_local_appearance();
+  }
 
   gatt_attr[2].uuid = GATT_UUID_GAP_CENTRAL_ADDR_RESOL;
   gatt_attr[2].handle = service[3].attribute_handle;
@@ -918,7 +935,7 @@ void gap_attr_db_init(void) {
 /* Function to check if Indications are required*/
 void gap_chk_encr_data(RawAddress bda, uint16_t conn_id, tGAP_ATTR db_attr) {
   uint8_t encr_data_cccd = btif_storage_get_encr_data_cccd(bda);
-  if (encr_data_cccd != GATT_CHAR_CLIENT_CONFIG_INDICTION) {
+  if (encr_data_cccd != GATT_CHAR_CLIENT_CONFIG_INDICATION) {
     log::debug("Discard Encr DataKey - CCCD disabled: {}", encr_data_cccd);
     return;
   }
@@ -944,8 +961,8 @@ void GAP_BleAttrDBUpdate(uint16_t attr_uuid, tGAP_BLE_ATTR_VALUE* p_value) {
   for (tGAP_ATTR& db_attr : gatt_attr) {
     if (db_attr.uuid == attr_uuid) {
       switch (attr_uuid) {
-        case GATT_UUID_GAP_ICON:
-          db_attr.attr_value.icon = p_value->icon;
+        case GATT_UUID_GAP_APPEARANCE:
+          db_attr.attr_value.appearance = p_value->appearance;
           break;
 
         case GATT_UUID_GAP_PREF_CONN_PARAM:
@@ -997,7 +1014,7 @@ void GAP_BleAttrDBUpdate(uint16_t attr_uuid, tGAP_BLE_ATTR_VALUE* p_value) {
  *
  ******************************************************************************/
 bool GAP_BleReadPeerPrefConnParams(const RawAddress& peer_bda) {
-  return accept_client_operation(peer_bda, GATT_UUID_GAP_PREF_CONN_PARAM, NULL);
+  return accept_client_operation(peer_bda, GATT_UUID_GAP_PREF_CONN_PARAM, nullptr);
 }
 
 /*******************************************************************************
@@ -1024,7 +1041,7 @@ bool GAP_BleReadPeerDevName(const RawAddress& peer_bda, tGAP_BLE_CMPL_CBACK* p_c
  *
  ******************************************************************************/
 bool GAP_BleReadPeerAppearance(const RawAddress& peer_bda, tGAP_BLE_CMPL_CBACK* p_cback) {
-  return accept_client_operation(peer_bda, GATT_UUID_GAP_ICON, p_cback);
+  return accept_client_operation(peer_bda, GATT_UUID_GAP_APPEARANCE, p_cback);
 }
 
 /*******************************************************************************
@@ -1039,19 +1056,19 @@ bool GAP_BleReadPeerAppearance(const RawAddress& peer_bda, tGAP_BLE_CMPL_CBACK* 
 bool GAP_BleCancelReadPeerDevName(const RawAddress& peer_bda) {
   tGAP_CLCB* p_clcb = find_clcb_by_bd_addr(peer_bda);
 
-  if (p_clcb == NULL) {
+  if (p_clcb == nullptr) {
     log::error("Cannot cancel current op is not get dev name");
     return false;
   }
 
   if (!p_clcb->connected) {
-    if (!stack::leConnectionCancelConnect(gatt_if, peer_bda, true)) {
+    if (!stack::leConnectionCancelConnect(app_id, peer_bda, true)) {
       log::error("Cannot cancel where No connection id");
       return false;
     }
   }
 
-  cl_op_cmpl(*p_clcb, false, 0, NULL);
+  cl_op_cmpl(*p_clcb, false, 0, nullptr);
 
   return true;
 }

@@ -24,6 +24,7 @@
 
 #include <base/strings/string_number_conversions.h>
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/string_helpers.h>
 
 #include <algorithm>
@@ -47,7 +48,6 @@
 #include "internal_include/bt_trace.h"
 #include "le_audio_utils.h"
 #include "stack/include/bt_types.h"
-#include "osi/include/properties.h"
 
 namespace bluetooth::le_audio {
 using types::acs_ac_record;
@@ -187,6 +187,7 @@ uint8_t CodecConfigSetting::GetBitsPerSample() const {
 std::ostream& operator<<(std::ostream& os, const QosConfigSetting& config) {
   os << "QosConfigSetting{";
   os << "targetLatency: " << (int)config.target_latency;
+  os << ", phy_bitmask: 0x" << std::hex << (int)config.phy_bitmask << std::dec;
   os << ", retransmissionNum: " << (int)config.retransmission_number;
   os << ", maxTransportLatency: " << (int)config.max_transport_latency;
   os << ", sduIntervalUs: " << (int)config.sduIntervalUs;
@@ -220,6 +221,44 @@ std::ostream& operator<<(std::ostream& os, const AudioSetConfiguration& config) 
   }
   os << "]}";
   return os;
+}
+
+std::vector<types::BidirectionalPair<uint16_t>> AudioSetConfiguration::GetAbrSduSizesToConfigure()
+        const {
+  std::vector<types::BidirectionalPair<uint16_t>> sdus_to_create;
+
+  const std::vector<int>* sink_list =
+          confs.sink.empty() ? nullptr : &confs.sink[0].qos.max_sdu_for_abr;
+  const std::vector<int>* source_list =
+          confs.source.empty() ? nullptr : &confs.source[0].qos.max_sdu_for_abr;
+
+  size_t sink_size = (sink_list ? sink_list->size() : 0);
+  size_t source_size = (source_list ? source_list->size() : 0);
+  size_t max_size = std::max(sink_size, source_size);
+
+  if (sink_size && source_size && sink_size != source_size) {
+    log::error("ABR SDU size mismatch: sink={}, source={}", sink_size, source_size);
+    return sdus_to_create;
+  }
+
+  uint16_t default_sink_max_sdu = confs.sink.empty() ? 0 : confs.sink[0].qos.maxSdu;
+  uint16_t default_source_max_sdu = confs.source.empty() ? 0 : confs.source[0].qos.maxSdu;
+
+  for (size_t i = 0; i < max_size; ++i) {
+    uint16_t sink_sdu = (i < sink_size) ? (*sink_list)[i] : 0;
+    uint16_t source_sdu = (i < source_size) ? (*source_list)[i] : 0;
+
+    bool is_sink_default = (i < sink_size) ? (sink_sdu == default_sink_max_sdu) : true;
+    bool is_source_default = (i < source_size) ? (source_sdu == default_source_max_sdu) : true;
+
+    if (is_sink_default && is_source_default) {
+      continue;
+    }
+
+    sdus_to_create.push_back({.sink = sink_sdu, .source = source_sdu});
+  }
+
+  return sdus_to_create;
 }
 
 std::ostream& operator<<(std::ostream& os, const CodecConfigSetting& config) {
@@ -320,7 +359,7 @@ static std::string CapabilityValueToStr(const uint8_t& type, const std::vector<u
       uint16_t u16_val = VEC_UINT8_TO_UINT16(value);
 
       if (u16_val & codec_spec_caps::kLeAudioSamplingFreq8000Hz) {
-        string += "8";
+        string += '8';
       }
       if (u16_val & codec_spec_caps::kLeAudioSamplingFreq11025Hz) {
         string += std::string(string.empty() ? "" : "|") + "11.025";
@@ -397,7 +436,7 @@ static std::string CapabilityValueToStr(const uint8_t& type, const std::vector<u
       uint8_t u8_val = VEC_UINT8_TO_UINT8(value);
 
       if (u8_val & codec_spec_caps::kLeAudioCodecChannelCountNone) {
-        string += "0";
+        string += '0';
       }
       if (u8_val & codec_spec_caps::kLeAudioCodecChannelCountSingleChannel) {
         string += std::string(string.empty() ? "" : "|") + "1";
@@ -631,7 +670,7 @@ LeAudioLtvMap LeAudioLtvMap::GetIntersection(const LeAudioLtvMap& other) const {
 
 void send_vs_cmd(const uint8_t metadata_type, const uint8_t stream_ind,
        const std::vector<uint8_t> bd_addr) {
-   if (osi_property_get_bool("persist.vendor.service.bt.adv_transport", false)) {
+   if (bluetooth::os::GetSystemPropertyBool("persist.vendor.service.bt.adv_transport", false)) {
      std::vector<uint8_t> param;
      param.push_back(HCI_VS_SET_CIG_METADATA);
      if (metadata_type == LTV_TYPE_STREAM_INDICATION) {
@@ -662,7 +701,7 @@ void AppendMetadataLtvEntryForCcidList(std::vector<uint8_t>& metadata,
 }
 
 void AppendMetadataLtvEntryForStreamingContext(std::vector<uint8_t>& metadata,
-                                               types::AudioContexts context_type) {
+                                               const types::AudioContexts& context_type) {
   std::vector<uint8_t> streaming_context_ltv_entry;
 
   streaming_context_ltv_entry.resize(types::kLeAudioMetadataTypeLen +
@@ -694,6 +733,56 @@ uint8_t GetMaxCodecFramesPerSduFromPac(const acs_ac_record* pac) {
 }
 
 namespace types {
+std::ostream& operator<<(std::ostream& os, const ConfigIdState& state) {
+  switch (state) {
+    case ConfigIdState::UNKNOWN:
+      os << "UNKNOWN";
+      break;
+    case ConfigIdState::INITIAL:
+      os << "INITIAL";
+      break;
+    case ConfigIdState::CREATING:
+      os << "CREATING";
+      break;
+    case ConfigIdState::CREATED:
+      os << "CREATED";
+      break;
+    case ConfigIdState::PENDING_UPDATE:
+      os << "PENDING_UPDATE";
+      break;
+    case ConfigIdState::ACTIVE:
+      os << "ACTIVE";
+      break;
+    default:
+      os << "UNKNOWN_VALUE(" << static_cast<int>(state) << ")";
+      break;
+  }
+  return os;
+}
+
+std::ostream& operator<<(std::ostream& os, const ConfigIdEntry& entry) {
+  os << "{config_id: ";
+  if (entry.config_id) {
+    os << static_cast<int>(*entry.config_id);
+  } else {
+    os << "INVALID";
+  }
+  os << ", config_group_id: ";
+  if (entry.config_group_id == kInvalidConfigGroupId) {
+    os << "INVALID";
+  } else {
+    os << static_cast<int>(entry.config_group_id);
+  }
+  os << ", tl_group_id: ";
+  if (entry.tl_group_id == kInvalidTlGroupId) {
+    os << "INVALID";
+  } else {
+    os << static_cast<int>(entry.tl_group_id);
+  }
+  os << ", state: " << entry.state << "}";
+  return os;
+}
+
 std::ostream& operator<<(std::ostream& os, const CisState& state) {
   static const char* char_value_[5] = {"IDLE", "ASSIGNED", "CONNECTING", "CONNECTED",
                                        "DISCONNECTING"};
@@ -840,19 +929,19 @@ std::ostream& operator<<(std::ostream& os, const AudioContexts& contexts) {
 
 /* Bidirectional getter trait for AudioContexts bidirectional pair */
 template <>
-AudioContexts get_bidirectional(BidirectionalPair<AudioContexts> p) {
+AudioContexts get_bidirectional(const BidirectionalPair<AudioContexts>& p) {
   return p.sink | p.source;
 }
 
 template <>
-std::vector<uint8_t> get_bidirectional(BidirectionalPair<std::vector<uint8_t>> bidir) {
+std::vector<uint8_t> get_bidirectional(const BidirectionalPair<std::vector<uint8_t>>& bidir) {
   std::vector<uint8_t> res = bidir.sink;
   res.insert(std::end(res), std::begin(bidir.source), std::end(bidir.source));
   return res;
 }
 
 template <>
-AudioLocations get_bidirectional(BidirectionalPair<AudioLocations> bidir) {
+AudioLocations get_bidirectional(const BidirectionalPair<AudioLocations>& bidir) {
   return bidir.sink | bidir.source;
 }
 

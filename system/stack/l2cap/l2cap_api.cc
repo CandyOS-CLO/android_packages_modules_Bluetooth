@@ -77,9 +77,14 @@ void bluetooth::stack::l2cap::Impl::L2CA_DeregisterLECoc(uint16_t psm) {
   return ::L2CA_GetPeerLECocConfig(lcid, peer_cfg);
 }
 
-[[nodiscard]] bool bluetooth::stack::l2cap::Impl::L2CA_FlowControl(
-           uint16_t cid, bool data_enabled) {
-   return ::L2CA_FlowControl(cid, data_enabled);
+[[nodiscard]] bool bluetooth::stack::l2cap::Impl::L2CA_FlowControl(uint16_t cid,
+                                                                   bool data_enabled) {
+  return ::L2CA_FlowControl(cid, data_enabled);
+}
+
+[[nodiscard]] bool bluetooth::stack::l2cap::Impl::L2CA_GetLocalLECocConfig(
+        uint16_t lcid, tL2CAP_LE_CFG_INFO* local_cfg) {
+  return ::L2CA_GetLocalLECocConfig(lcid, local_cfg);
 }
 
 [[nodiscard]] uint16_t bluetooth::stack::l2cap::Impl::L2CA_GetPeerLECocCredit(

@@ -23,7 +23,6 @@
 #include <utility>
 
 #include "hci/acl_manager/acl_fragmenter.h"
-#include "osi/include/properties.h"
 namespace bluetooth {
 namespace hci {
 namespace acl_manager {

@@ -21,10 +21,10 @@
 #include "internal_include/stack_config.h"
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 
 #include "osi/include/config.h"
 #include "osi/include/future.h"
-#include "osi/include/properties.h"
 
 using namespace bluetooth;
 
@@ -41,8 +41,9 @@ const char* PTS_CONNECT_EATT_UNENCRYPTED = "PTS_ConnectEattUnencrypted";
 const char* PTS_BROADCAST_UNENCRYPTED = "PTS_BroadcastUnencrypted";
 const char* PTS_FORCE_LE_AUDIO_MULTIPLE_CONTEXTS_METADATA =
         "PTS_ForceLeAudioMultipleContextsMetadata";
-const char* PTS_EATT_PERIPHERAL_COLLISION_SUPPORT = "PTS_EattPeripheralCollionSupport";
 const char* PTS_EATT_USE_FOR_ALL_SERVICES = "PTS_UseEattForAllServices";
+const char* PTS_GATT_USE_DB_OUT_OF_SYNC_INSTEAD_OF_SERVICE_CHANGED =
+        "PTS_GattUseDbOutOfSyncInsteadOfServiceChanged";
 const char* PTS_L2CAP_ECOC_UPPER_TESTER = "PTS_L2capEcocUpperTester";
 const char* PTS_L2CAP_ECOC_MIN_KEY_SIZE = "PTS_L2capEcocMinKeySize";
 const char* PTS_L2CAP_ECOC_INITIAL_CHAN_CNT = "PTS_L2capEcocInitialChanCnt";
@@ -75,8 +76,7 @@ static std::unique_ptr<config_t> config;
 }  // namespace
 
 // Module lifecycle functions
-
-static future_t* init() {
+void stack_config_init(void) {
 // TODO(armansito): Find a better way than searching by a hardcoded path.
 #if defined(TARGET_FLOSS)
   const char* path = "/etc/bluetooth/bt_stack.conf";
@@ -85,41 +85,23 @@ static future_t* init() {
 #else   // !defined(__ANDROID__)
   const char* path = "bt_stack.conf";
 #endif  // defined(__ANDROID__)
-  log::assert_that(path != NULL, "assert failed: path != NULL");
+  log::assert_that(path != nullptr, "assert failed: path != NULL");
 
-  bool running_pts = osi_property_get_bool("persist.bluetooth.pts.supported", false);
-
-  if (!running_pts) {
-    log::info("attempt to load stack conf from {}", path);
-
-    config = config_new(path);
-  } else {
-    const char* pts_path = "/data/misc/bluedroid/bt_stack.conf";
-
-    log::info("attempt to load stack conf from {}", pts_path);
-
-    config = config_new(pts_path);
+  bool running_pts = os::GetSystemPropertyBool("persist.bluetooth.pts.supported", false);
+  if (running_pts) {
+    path = "/data/misc/bluedroid/bt_stack.conf";
   }
+
+  log::info("Attempt to load stack conf from {}", path);
+  config = config_new(path);
 
   if (!config) {
-    log::info("file >{}< not found", path);
+    log::info("File >{}< not found", path);
     config = config_new_empty();
   }
-
-  return future_new_immediate(FUTURE_SUCCESS);
 }
 
-static future_t* clean_up() {
-  config.reset();
-  return future_new_immediate(FUTURE_SUCCESS);
-}
-
-EXPORT_SYMBOL extern const module_t stack_config_module = {.name = STACK_CONFIG_MODULE,
-                                                           .init = init,
-                                                           .start_up = NULL,
-                                                           .shut_down = NULL,
-                                                           .clean_up = clean_up,
-                                                           .dependencies = {NULL}};
+void stack_config_clean_up(void) { config.reset(); }
 
 // Interface functions
 static bool get_pts_avrcp_test(void) {
@@ -139,7 +121,7 @@ static bool get_pts_crosskey_sdp_disable(void) {
 }
 
 static const std::string* get_pts_smp_options(void) {
-  return config_get_string(*config, CONFIG_DEFAULT_SECTION, PTS_SMP_PAIRING_OPTIONS_KEY, NULL);
+  return config_get_string(*config, CONFIG_DEFAULT_SECTION, PTS_SMP_PAIRING_OPTIONS_KEY, nullptr);
 }
 
 static int get_pts_smp_failure_case(void) {
@@ -162,13 +144,13 @@ static bool get_pts_unencrypt_broadcast(void) {
   return config_get_bool(*config, CONFIG_DEFAULT_SECTION, PTS_BROADCAST_UNENCRYPTED, false);
 }
 
-static bool get_pts_eatt_peripheral_collision_support(void) {
-  return config_get_bool(*config, CONFIG_DEFAULT_SECTION, PTS_EATT_PERIPHERAL_COLLISION_SUPPORT,
-                         false);
-}
-
 static bool get_pts_use_eatt_for_all_services(void) {
   return config_get_bool(*config, CONFIG_DEFAULT_SECTION, PTS_EATT_USE_FOR_ALL_SERVICES, false);
+}
+
+static bool get_pts_gatt_use_db_out_of_sync_instead_of_service_changed(void) {
+  return config_get_bool(*config, CONFIG_DEFAULT_SECTION,
+                         PTS_GATT_USE_DB_OUT_OF_SYNC_INSTEAD_OF_SERVICE_CHANGED, false);
 }
 
 static bool get_pts_force_le_audio_multiple_contexts_metadata(void) {
@@ -227,10 +209,10 @@ static bool get_pts_l2cap_ecoc_reconfigure(void) {
 static const std::string* get_pts_broadcast_audio_config_options(void) {
   if (!config) {
     log::info("Config isn't ready, use default option");
-    return NULL;
+    return nullptr;
   }
   return config_get_string(*config, CONFIG_DEFAULT_SECTION, PTS_BROADCAST_AUDIO_CONFIG_OPTION,
-                           NULL);
+                           nullptr);
 }
 
 static bool get_pts_le_audio_disable_ases_before_stopping(void) {
@@ -296,8 +278,8 @@ const stack_config_t interface = {get_pts_avrcp_test,
                                   get_pts_connect_eatt_unconditionally,
                                   get_pts_connect_eatt_before_encryption,
                                   get_pts_unencrypt_broadcast,
-                                  get_pts_eatt_peripheral_collision_support,
                                   get_pts_use_eatt_for_all_services,
+                                  get_pts_gatt_use_db_out_of_sync_instead_of_service_changed,
                                   get_pts_force_le_audio_multiple_contexts_metadata,
                                   get_pts_l2cap_ecoc_upper_tester,
                                   get_pts_l2cap_ecoc_min_key_size,

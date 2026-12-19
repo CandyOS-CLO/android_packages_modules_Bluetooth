@@ -42,7 +42,8 @@ using ::testing::StrictMock;
 bool btif_av_peer_is_connected_sink(const RawAddress& /*peer_address*/) { return true; }
 bool btif_av_peer_is_connected_source(const RawAddress& /*peer_address*/) { return false; }
 bool btif_av_both_enable(void) { return false; }
-void BTA_AvCancelAVRCAlarm(const RawAddress& bdaddr, uint8_t handle) { return; }
+void BTA_AvCancelAVRCAlarm(const RawAddress& /*bdaddr*/, uint8_t /*handle*/) {}
+bool avrcp_target_absolute_volume_enabled(void) { return true; }
 
 namespace bluetooth {
 namespace avrcp {
@@ -52,7 +53,7 @@ public:
   void SetUp() override {
     bound_connection_cb_ = base::BindRepeating(
             &AvrcpConnectionHandlerTest::DeviceConnectionCallback, weak_factory_.GetWeakPtr());
-    ON_CALL(mock_avrcp_, Close(_)).WillByDefault(Return(0));
+    ON_CALL(mock_avrcp_, Close(_)).WillByDefault(Return(AvctResult::kSuccess));
   }
 
   void TearDown() override { current_device_.reset(); }
@@ -60,7 +61,7 @@ public:
   void SetUpSdp(tAVRC_FIND_CBACK* sdp_cb, bool browsing, bool absolute_volume) {
     EXPECT_CALL(mock_avrcp_, FindService(_, _, _, _))
             .Times(1)
-            .WillOnce(DoAll(SaveArg<3>(sdp_cb), Return(0)));
+            .WillOnce(DoAll(SaveArg<3>(sdp_cb), Return(tSDP_STATUS::SDP_SUCCESS)));
 
     static tSDP_DISC_ATTR fake_features;
 
@@ -92,7 +93,7 @@ public:
             .WillRepeatedly(DoAll(SetArgPointee<2>(AVRC_REV_1_6), Return(true)));
   }
 
-  void DeviceConnectionCallback(std::shared_ptr<Device> new_device) {
+  void DeviceConnectionCallback(const std::shared_ptr<Device>& new_device) {
     ASSERT_TRUE(new_device != nullptr);
     new_device->RegisterInterfaces(&mock_media_, &mock_a2dp_, &mock_volume_,
                                    &mock_player_settings_);
@@ -102,7 +103,7 @@ public:
 protected:
   ConnectionHandler* connection_handler_ = nullptr;
   std::shared_ptr<Device> current_device_ = nullptr;
-  base::RepeatingCallback<void(std::shared_ptr<Device>)> bound_connection_cb_;
+  base::RepeatingCallback<void(const std::shared_ptr<Device>&)> bound_connection_cb_;
 
   // We use NiceMock's here because each function of this code does quite a few
   // operations. This way it is much easier to write a higher number of smaller
@@ -125,7 +126,8 @@ TEST_F(AvrcpConnectionHandlerTest, initializeTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(1)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -146,7 +148,8 @@ TEST_F(AvrcpConnectionHandlerTest, notConnectedDisconnectTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(1)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -154,7 +157,7 @@ TEST_F(AvrcpConnectionHandlerTest, notConnectedDisconnectTest) {
   connection_handler_ = ConnectionHandler::Get();
 
   // Call the callback with a message saying the connection has closed
-  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   connection_handler_ = nullptr;
   ConnectionHandler::CleanUp();
@@ -167,7 +170,8 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectAfterCleanupTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(1)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -178,7 +182,7 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectAfterCleanupTest) {
   ConnectionHandler::CleanUp();
 
   // Call the callback with a message saying the connection has closed
-  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 }
 
 /**
@@ -191,8 +195,10 @@ TEST_F(AvrcpConnectionHandlerTest, remoteDeviceConnectionTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -214,7 +220,7 @@ TEST_F(AvrcpConnectionHandlerTest, remoteDeviceConnectionTest) {
   EXPECT_CALL(mock_a2dp_, find_audio_sink_service(_, _)).Times(1);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Run the SDP callback with status success
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -236,8 +242,10 @@ TEST_F(AvrcpConnectionHandlerTest, noAbsoluteVolumeTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -254,7 +262,7 @@ TEST_F(AvrcpConnectionHandlerTest, noAbsoluteVolumeTest) {
   EXPECT_CALL(mock_volume_, DeviceConnected(RawAddress::kAny)).Times(1);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Run the SDP callback with status success
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -276,8 +284,10 @@ TEST_F(AvrcpConnectionHandlerTest, absoluteVolumeTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   StrictMock<MockVolumeInterface> strict_volume;
@@ -294,7 +304,7 @@ TEST_F(AvrcpConnectionHandlerTest, absoluteVolumeTest) {
   EXPECT_CALL(mock_a2dp_, find_audio_sink_service(_, _)).Times(1);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Run the SDP callback with status success
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -312,8 +322,9 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -324,7 +335,7 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectTest) {
   EXPECT_CALL(mock_a2dp_, find_audio_sink_service(_, _)).Times(1);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -334,7 +345,7 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectTest) {
 
   // Call the callback with a message saying that a remote device has
   // disconnected
-  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   connection_handler_ = nullptr;
   ConnectionHandler::CleanUp();
@@ -350,9 +361,12 @@ TEST_F(AvrcpConnectionHandlerTest, multipleRemoteDeviceConnectionTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(3)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(3), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(3), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -371,7 +385,7 @@ TEST_F(AvrcpConnectionHandlerTest, multipleRemoteDeviceConnectionTest) {
   EXPECT_CALL(mock_avrcp_, OpenBrowse(1, AVCT_ROLE_ACCEPTOR)).Times(1);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Check that a first device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -389,7 +403,7 @@ TEST_F(AvrcpConnectionHandlerTest, multipleRemoteDeviceConnectionTest) {
 
   // Call the callback with a message saying that a remote device has connected
   // with a different address
-  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, 0, &RawAddress::kEmpty);
+  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kEmpty);
 
   // Check that a second device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -405,9 +419,12 @@ TEST_F(AvrcpConnectionHandlerTest, cleanupTest) {
   // Set Up Expectations for Initialize
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, _))
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(3), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(3), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -416,8 +433,8 @@ TEST_F(AvrcpConnectionHandlerTest, cleanupTest) {
 
   // Call the callback twice with a message saying that a remote device has
   // connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
-  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, 0, &RawAddress::kEmpty);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kEmpty);
 
   // Set an Expectation that Close will be called twice with handles 1 and 2
   EXPECT_CALL(mock_avrcp_, Close(1));
@@ -446,7 +463,8 @@ TEST_F(AvrcpConnectionHandlerTest, connectToRemoteDeviceTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kEmpty))
           .Times(1)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Complete SDP
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -460,7 +478,7 @@ TEST_F(AvrcpConnectionHandlerTest, connectToRemoteDeviceTest) {
 
   // Call the callback with a message saying that a remote device has connected
   // with a different address
-  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, 0, &RawAddress::kEmpty);
+  conn_cb.ctrl_cback.Run(2, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kEmpty);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -488,7 +506,8 @@ TEST_F(AvrcpConnectionHandlerTest, connectToBrowsableRemoteDeviceTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kEmpty))
           .Times(1)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Complete SDP
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -502,7 +521,7 @@ TEST_F(AvrcpConnectionHandlerTest, connectToBrowsableRemoteDeviceTest) {
 
   // Call the callback with a message saying that a remote device has connected
   // with a different address
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kEmpty);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kEmpty);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -518,8 +537,9 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectWhileDoingSdpTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -531,14 +551,14 @@ TEST_F(AvrcpConnectionHandlerTest, disconnectWhileDoingSdpTest) {
   SetUpSdp(&sdp_cb, true, false);
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);
 
   // Call the callback with a message saying that a remote device has
   // disconnected
-  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_CLOSE_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Signal that SDP has completed
   sdp_cb.Run(tSDP_STATUS::SDP_SUCCESS);
@@ -555,8 +575,10 @@ TEST_F(AvrcpConnectionHandlerTest, connectionCollisionTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -575,13 +597,13 @@ TEST_F(AvrcpConnectionHandlerTest, connectionCollisionTest) {
   // Set an Expectations that SDP search will be performed again but will fail
   EXPECT_CALL(mock_avrcp_, FindService(_, _, _, _))
           .Times(1)
-          .WillOnce(DoAll(SaveArg<3>(&sdp_cb), Return(1)));
+          .WillOnce(DoAll(SaveArg<3>(&sdp_cb), Return(tSDP_STATUS::SDP_GENERIC_ERROR)));
 
   // Set an expectation that the incoming connection will be closed
   EXPECT_CALL(mock_avrcp_, Close(1));
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);
@@ -606,8 +628,10 @@ TEST_F(AvrcpConnectionHandlerTest, acceptorSdpSearchFailTest) {
   tAVRC_CONN_CB conn_cb;
   EXPECT_CALL(mock_avrcp_, Open(_, _, RawAddress::kAny))
           .Times(2)
-          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb), Return(0)))
-          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb), Return(0)));
+          .WillOnce(DoAll(SetArgPointee<0>(1), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)))
+          .WillOnce(DoAll(SetArgPointee<0>(2), SaveArgPointee<1>(&conn_cb),
+                          Return(AvctResult::kSuccess)));
 
   // Initialize the interface
   ASSERT_TRUE(ConnectionHandler::Initialize(bound_connection_cb_, &mock_avrcp_, &mock_sdp_,
@@ -621,13 +645,13 @@ TEST_F(AvrcpConnectionHandlerTest, acceptorSdpSearchFailTest) {
   tAVRC_FIND_CBACK sdp_cb;
   EXPECT_CALL(mock_avrcp_, FindService(_, _, _, _))
           .Times(1)
-          .WillOnce(DoAll(SaveArg<3>(&sdp_cb), Return(1)));
+          .WillOnce(DoAll(SaveArg<3>(&sdp_cb), Return(tSDP_STATUS::SDP_GENERIC_ERROR)));
 
   // Set an expectation that the incoming connection will be closed
   EXPECT_CALL(mock_avrcp_, Close(1));
 
   // Call the callback with a message saying that a remote device has connected
-  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, 0, &RawAddress::kAny);
+  conn_cb.ctrl_cback.Run(1, AVRC_OPEN_IND_EVT, AvctResult::kSuccess, &RawAddress::kAny);
 
   // Check that a device was created
   ASSERT_TRUE(current_device_ != nullptr);

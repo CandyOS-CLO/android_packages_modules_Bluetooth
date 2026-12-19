@@ -29,11 +29,11 @@ import static android.bluetooth.BluetoothProfile.STATE_DISCONNECTED;
 
 import static com.android.bluetooth.ChangeIds.BONDING_APIS_REQUIRE_PRIVILEGED_PERMISSION;
 import static com.android.bluetooth.ChangeIds.ENFORCE_CONNECT;
-import static com.android.bluetooth.Util.callerIsSystem;
-import static com.android.bluetooth.Util.callerIsSystemOrActiveOrManagedUser;
-import static com.android.bluetooth.Util.enforceConnectPermissionForDataDelivery;
-import static com.android.bluetooth.Util.getBytesFromAddress;
+import static com.android.bluetooth.PermissionUtil.callerIsSystem;
+import static com.android.bluetooth.PermissionUtil.callerIsSystemOrActiveOrManagedUser;
+import static com.android.bluetooth.PermissionUtil.enforceConnectForDataDelivery;
 import static com.android.bluetooth.Util.getUidPidString;
+import static com.android.bluetooth.Util.isBluetoothPairingHardeningSupported;
 
 import static java.util.Objects.requireNonNull;
 
@@ -55,6 +55,7 @@ import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.BondStatus;
 import android.bluetooth.EncryptionStatus;
 import android.bluetooth.GattOffloadCapabilities;
+import android.bluetooth.IAdapterSuspendCallbacks;
 import android.bluetooth.IBluetooth;
 import android.bluetooth.IBluetoothActivityEnergyInfoListener;
 import android.bluetooth.IBluetoothConnectionCallback;
@@ -65,9 +66,11 @@ import android.bluetooth.IBluetoothPreferredAudioProfilesCallback;
 import android.bluetooth.IBluetoothProfileCallback;
 import android.bluetooth.IBluetoothQualityReportReadyCallback;
 import android.bluetooth.IBluetoothSocketManager;
+import android.bluetooth.IBluetoothTakCallback;
 import android.bluetooth.IncomingRfcommSocketInfo;
 import android.bluetooth.OobData;
 import android.bluetooth.State;
+import android.bluetooth.TakStatus;
 import android.content.AttributionSource;
 import android.os.Binder;
 import android.os.Bundle;
@@ -78,14 +81,11 @@ import android.os.RemoteException;
 import android.util.Log;
 
 import com.android.bluetooth.BluetoothStatsLog;
+import com.android.bluetooth.PermissionUtil;
 import com.android.bluetooth.Util;
-import com.android.bluetooth.Utils;
-import com.android.bluetooth.btservice.RemoteDevices.DeviceProperties;
 import com.android.bluetooth.flags.Flags;
 import com.android.bluetooth.le_scan.ScanUtil;
 import com.android.bluetooth.metrics.MetricsLogger;
-
-import libcore.util.SneakyThrow;
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -138,8 +138,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         var service = getService();
         if (service == null
                 || !callerIsSystemOrActiveOrManagedUser(service, TAG, method)
-                || !enforceConnectPermissionForDataDelivery(
-                        service, source, TAG, method, allowPccBypass)) {
+                || !enforceConnectForDataDelivery(service, source, TAG, method, allowPccBypass)) {
             return null;
         }
         return service;
@@ -148,10 +147,25 @@ class AdapterServiceBinder extends IBluetooth.Stub {
     @RequiresPermission(BLUETOOTH_CONNECT)
     private AdapterService getServiceAndEnforceConnect(AttributionSource source, String method) {
         var service = getService();
-        if (service == null
-                || !enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (service == null || !enforceConnectForDataDelivery(service, source, TAG, method)) {
             return null;
         }
+        return service;
+    }
+
+    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
+    private @Nullable AdapterService validateAndGetRdiService(
+            BluetoothDevice device, String value, AttributionSource source, String method) {
+        requireNonNull(device);
+        requireNonNull(value);
+        if (value.length() > BluetoothDevice.CARKIT_RDI_STRING_MAX_LENGTH) {
+            throw new IllegalArgumentException("value exceeds maximum length");
+        }
+        AdapterService service = getServiceAndEnforceConnect(source, method);
+        if (service == null) {
+            return null;
+        }
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
         return service;
     }
 
@@ -161,7 +175,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         var service = getService();
         if (service == null
                 || !callerIsSystemOrActiveOrManagedUser(service, TAG, method)
-                || !Util.enforceScanPermissionForDataDelivery(service, source, TAG, method)) {
+                || !PermissionUtil.enforceScanForDataDelivery(service, source, TAG, method)) {
             return null;
         }
         return service;
@@ -211,7 +225,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         AdapterService service = getService();
         if (service == null
                 || !callerIsSystemOrActiveOrManagedUser(service, TAG, "getNameLengthForAdvertise")
-                || !Util.enforceAdvertisePermissionForDataDelivery(service, source, TAG)) {
+                || !PermissionUtil.enforceAdvertiseForDataDelivery(service, source, TAG)) {
             return -1;
         }
 
@@ -238,7 +252,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         String logCaller = getUidPidString() + " packageName=" + source.getPackageName();
         CompletableFuture<Boolean> future = new CompletableFuture<>();
-        mService.getHandler()
+        service.getHandler()
                 .post(
                         () ->
                                 future.complete(
@@ -375,7 +389,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (service == null
                 || !callerIsSystemOrActiveOrManagedUser(service, TAG, "getProfileConnectionState")
                 || (checkConnect
-                        && !enforceConnectPermissionForDataDelivery(
+                        && !enforceConnectForDataDelivery(
                                 service, source, TAG, "getProfileConnectionState"))) {
             return STATE_DISCONNECTED;
         }
@@ -393,20 +407,18 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         Log.i(
                 TAG,
-                "createBond:"
-                        + (" device=" + device)
-                        + (" transport=" + transport)
-                        + (" from " + getUidPidString()));
+                ("createBond: device=" + device)
+                        + (" transport=" + transport + " from " + getUidPidString()));
         return service.createBond(device, transport, null, null, source.getPackageName());
     }
 
     @Override
     public boolean createBondOutOfBand(
-            BluetoothDevice device,
+            @NonNull BluetoothDevice device,
             int transport,
-            OobData remoteP192Data,
-            OobData remoteP256Data,
-            AttributionSource source) {
+            @Nullable OobData remoteP192Data,
+            @Nullable OobData remoteP256Data,
+            @NonNull AttributionSource source) {
         requireNonNull(device);
         var service = getServiceAndEnforceCallerUserAndConnect(source, "createBondOutOfBand");
         if (service == null) {
@@ -417,26 +429,19 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         Log.i(
                 TAG,
-                "createBondOutOfBand:"
-                        + (" device=" + device)
-                        + (" transport=" + transport)
-                        + (" from " + getUidPidString()));
+                ("createBondOutOfBand: device=" + device)
+                        + (" transport=" + transport + " from " + getUidPidString()));
         return service.createBond(
                 device, transport, remoteP192Data, remoteP256Data, source.getPackageName());
     }
 
-    private boolean bondingInitiator(DeviceProperties deviceProp, AttributionSource source) {
-        AdapterService service = getService();
-
-        if (service == null) return false;
-
+    private static boolean bondingInitiator(
+            AdapterService service, DeviceProperties deviceProp, AttributionSource source) {
         if (deviceProp == null) {
             return false;
         }
 
-        Optional<String> packageName =
-                service.getCallingPackageName(deviceProp.getDevice().getAddress());
-
+        var packageName = service.getCallingPackageName(deviceProp.getDevice().getAddress());
         if (packageName.isEmpty()) {
             return false;
         }
@@ -456,10 +461,17 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return false;
         }
 
+        service.getBondingLogger()
+                .logi(
+                        TAG,
+                        device,
+                        ("cancelBondProcess: app=" + source.getPackageName())
+                                + (" uid=" + source.getUid() + " pid=" + source.getPid()));
+
         DeviceProperties deviceProp = service.getRemoteDevices().getDeviceProperties(device);
 
-        if (!Utils.isBluetoothPairingHardeningSupported()
-                || !bondingInitiator(deviceProp, source)) {
+        if (!isBluetoothPairingHardeningSupported()
+                || !bondingInitiator(service, deviceProp, source)) {
             service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
         }
 
@@ -470,7 +482,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         }
 
         service.logUserBondResponse(device, false, source);
-        return service.getNative().cancelBond(getBytesFromAddress(device.getAddress()));
+        return service.getNative().cancelBond(device);
     }
 
     @Override
@@ -481,7 +493,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return false;
         }
 
-        if (Utils.isBluetoothPairingHardeningSupported()) {
+        if (isBluetoothPairingHardeningSupported()) {
             boolean checkPrivileged = false;
             final int callingUid = Binder.getCallingUid();
             final long token = Binder.clearCallingIdentity();
@@ -629,12 +641,8 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         Log.i(
                 TAG,
-                "setActiveDevice: device="
-                        + device
-                        + ", profiles="
-                        + profiles
-                        + ", from "
-                        + getUidPidString());
+                ("setActiveDevice: device=" + device + ", profiles=" + profiles)
+                        + (", from " + getUidPidString()));
 
         return service.setActiveDevice(device, profiles);
     }
@@ -653,8 +661,6 @@ class AdapterServiceBinder extends IBluetooth.Stub {
     }
 
     @Override
-    // TODO: remove SuppressWarnings as part of gattConnSettings flag removal
-    @SuppressWarnings("MissingOrMismatchedRequiresPermissionAnnotation")
     public int connectAllEnabledProfiles(BluetoothDevice device, AttributionSource source) {
         requireNonNull(device);
         AdapterService service = getService();
@@ -665,27 +671,19 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "connectAllEnabledProfiles")) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(
-                service, source, TAG, "connectAllEnabledProfiles")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "connectAllEnabledProfiles")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
-        if (!Flags.gattConnSettings()) {
-            service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
-            service.enforceCallingOrSelfPermission(MODIFY_PHONE_STATE, null);
-        } else {
-            Utils.enforceCdmAssociationIfNotBluetoothPrivileged(
-                    service, service.getCompanionDeviceManager(), source, device);
-        }
+        PermissionUtil.enforceCdmAssociationIfNotBluetoothPrivileged(
+                service, service.getCompanionDeviceManager(), source, device);
 
         Log.i(TAG, "connectAllEnabledProfiles: device=" + device + ", from " + getUidPidString());
-        MetricsLogger.getInstance()
-                .logBluetoothEvent(
-                        device,
-                        BluetoothStatsLog
-                                .BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__INITIATOR_CONNECTION,
-                        BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__START,
-                        source.getUid());
+        int eventType =
+                BluetoothStatsLog
+                        .BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__INITIATOR_CONNECTION;
+        int state = BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__START;
+        MetricsLogger.getInstance().logBluetoothEvent(device, eventType, state, source.getUid());
 
         if (Flags.hapOnMainLooper()) {
             return service.syncPost(
@@ -693,13 +691,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
                     BluetoothStatusCodes.ERROR_TIMEOUT);
         }
 
-        try {
-            return service.connectAllEnabledProfiles(device);
-        } catch (Exception e) {
-            Log.v(TAG, "connectAllEnabledProfiles() failed", e);
-            SneakyThrow.sneakyThrow(e);
-            throw new RuntimeException(e);
-        }
+        return service.connectAllEnabledProfiles(device);
     }
 
     @Override
@@ -712,26 +704,17 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "disconnectAllEnabledProfiles")) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(
-                service, source, TAG, "disconnectAllEnabledProfiles")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "disconnectAllEnabledProfiles")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
-        if (!Flags.gattConnSettings()) {
-            service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
-        } else {
-            Utils.enforceCdmAssociationIfNotBluetoothPrivileged(
-                    service, service.getCompanionDeviceManager(), source, device);
-        }
+        PermissionUtil.enforceCdmAssociationIfNotBluetoothPrivileged(
+                service, service.getCompanionDeviceManager(), source, device);
 
         Log.i(
                 TAG,
-                "disconnectAllEnabledProfiles: device="
-                        + device
-                        + ", from "
-                        + getUidPidString()
-                        + " packageName:"
-                        + source.getPackageName());
+                ("disconnectAllEnabledProfiles: device=" + device + ", from " + getUidPidString())
+                        + (" packageName:" + source.getPackageName()));
 
         if (Flags.hapOnMainLooper()) {
             return service.syncPost(
@@ -741,48 +724,39 @@ class AdapterServiceBinder extends IBluetooth.Stub {
                                     BluetoothStatusCodes.ERROR_DISCONNECT_REASON_USER_REQUEST),
                     BluetoothStatusCodes.ERROR_TIMEOUT);
         }
-        try {
-            return service.disconnectAllEnabledProfiles(
-                    device, BluetoothStatusCodes.ERROR_DISCONNECT_REASON_USER_REQUEST);
-        } catch (Exception e) {
-            Log.v(TAG, "disconnectAllEnabledProfiles() failed", e);
-            SneakyThrow.sneakyThrow(e);
-            throw new RuntimeException(e);
-        }
+        return service.disconnectAllEnabledProfiles(
+                device, BluetoothStatusCodes.ERROR_DISCONNECT_REASON_USER_REQUEST);
     }
 
     @Override
-    public int disconnectAllAcl(BluetoothDevice device, AttributionSource source) {
+    public int disconnectAcl(BluetoothDevice device, int transport, AttributionSource source) {
         requireNonNull(device);
         AdapterService service = getService();
         if (service == null) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
         }
-        if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "disconnectAllAcl")) {
+        if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "disconnectAcl")) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, "disconnectAllAcl")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "disconnectAcl")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
-        if (!Flags.gattConnSettings()) {
-            service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
-        } else {
-            Utils.enforceCdmAssociationIfNotBluetoothPrivileged(
-                    service, service.getCompanionDeviceManager(), source, device);
-        }
+        PermissionUtil.enforceCdmAssociationIfNotBluetoothPrivileged(
+                service, service.getCompanionDeviceManager(), source, device);
 
         Log.i(
                 TAG,
-                "disconnectAllAcl: device="
-                        + device
-                        + ", from "
-                        + getUidPidString()
-                        + " packageName:"
-                        + source.getPackageName());
+                ("disconnectAcl: device="
+                                + device
+                                + ", transport="
+                                + transport
+                                + ", from "
+                                + getUidPidString())
+                        + (" packageName:" + source.getPackageName()));
 
-        return service.disconnectAllAcl(
-                device, BluetoothStatusCodes.ERROR_DISCONNECT_REASON_USER_REQUEST);
+        return service.disconnectAcl(
+                device, transport, BluetoothStatusCodes.ERROR_DISCONNECT_REASON_USER_REQUEST);
     }
 
     @Override
@@ -833,19 +807,35 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             throw new IllegalArgumentException("alias cannot be the empty string");
         }
 
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, "setRemoteAlias")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "setRemoteAlias")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
-        Utils.enforceCdmAssociationIfNotBluetoothPrivileged(
+        PermissionUtil.enforceCdmAssociationIfNotBluetoothPrivileged(
                 service, service.getCompanionDeviceManager(), source, device);
 
         DeviceProperties deviceProp = service.getRemoteDevices().getDeviceProperties(device);
         if (deviceProp == null) {
             return BluetoothStatusCodes.ERROR_DEVICE_NOT_BONDED;
         }
-        deviceProp.setAlias(device, name);
+        deviceProp.setAlias(name);
+        service.getNative()
+                .setDeviceProperty(
+                        device, AbstractionLayer.BT_PROPERTY_REMOTE_FRIENDLY_NAME, name.getBytes());
+
         return BluetoothStatusCodes.SUCCESS;
+    }
+
+    @Override
+    public int getRemoteLeAppearance(BluetoothDevice device, AttributionSource source) {
+        requireNonNull(device);
+        var service =
+                getServiceAndEnforceCallerUserAndConnectAllowPcc(source, "getRemoteLeAppearance");
+        if (service == null) {
+            return 0;
+        }
+
+        return service.getRemoteLeAppearance(device);
     }
 
     @Override
@@ -890,16 +880,12 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         Log.i(
                 TAG,
-                "fetchRemoteUuidsWithSdp: device="
-                        + device
-                        + ", transport="
-                        + transport
-                        + ", from "
-                        + getUidPidString());
+                ("fetchRemoteUuidsWithSdp: device=" + device)
+                        + (", transport=" + transport + ", from " + getUidPidString()));
 
         service.addAssociatedPackage(device, source.getPackageName());
-        service.getRemoteDevices().fetchUuids(device, transport);
-        MetricsLogger.getInstance().cacheCount(BluetoothProtoEnums.SDP_FETCH_UUID_REQUEST, 1);
+        service.getServiceDiscovery().fetchUuids(device, transport);
+        logFetchUuidsMetric(device, transport, source.getUid());
         return true;
     }
 
@@ -919,16 +905,12 @@ class AdapterServiceBinder extends IBluetooth.Stub {
 
         Log.i(
                 TAG,
-                "fetchRemoteUuids: device="
-                        + device
-                        + ", transport="
-                        + transport
-                        + ", from "
-                        + getUidPidString());
+                ("fetchRemoteUuids: device=" + device + ", transport=" + transport)
+                        + (", from " + getUidPidString()));
 
         service.addAssociatedPackage(device, source.getPackageName());
-        service.getRemoteDevices().fetchUuids(device, transport);
-        MetricsLogger.getInstance().cacheCount(BluetoothProtoEnums.SDP_FETCH_UUID_REQUEST, 1);
+        service.getServiceDiscovery().fetchUuids(device, transport);
+        logFetchUuidsMetric(device, transport, source.getUid());
         return true;
     }
 
@@ -945,7 +927,14 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return false;
         }
 
-        if (Utils.isBluetoothPairingHardeningSupported()) {
+        service.getBondingLogger()
+                .logi(
+                        TAG,
+                        device,
+                        ("setPin: accept=" + accept + ", app=" + source.getPackageName())
+                                + (" uid=" + source.getUid() + " pid=" + source.getPid()));
+
+        if (isBluetoothPairingHardeningSupported()) {
             boolean checkPrivileged = false;
             final int callingUid = Binder.getCallingUid();
             final long token = Binder.clearCallingIdentity();
@@ -978,8 +967,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         Log.i(
                 TAG,
                 "setPin: device=" + device + ", accept=" + accept + ", from " + getUidPidString());
-        return service.getNative()
-                .pinReply(getBytesFromAddress(device.getAddress()), accept, len, pinCode);
+        return service.getNative().pinReply(device, accept, len, pinCode);
     }
 
     @Override
@@ -991,6 +979,14 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return false;
         }
 
+        service.getBondingLogger()
+                .logi(
+                        TAG,
+                        device,
+                        ("setPairingConfirmation: accept=" + accept)
+                                + (", app=" + source.getPackageName())
+                                + (" uid=" + source.getUid() + " pid=" + source.getPid()));
+
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
 
         DeviceProperties deviceProp = service.getRemoteDevices().getDeviceProperties(device);
@@ -1001,16 +997,12 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         service.logUserBondResponse(device, accept, source);
         Log.i(
                 TAG,
-                "setPairingConfirmation: device="
-                        + device
-                        + ", accept="
-                        + accept
-                        + ", from "
-                        + getUidPidString());
+                ("setPairingConfirmation: device=" + device + ", accept=" + accept)
+                        + (", from " + getUidPidString()));
 
         return service.getNative()
                 .sspReply(
-                        getBytesFromAddress(device.getAddress()),
+                        device,
                         AbstractionLayer.BT_PAIRING_VARIANT_PASSKEY_CONFIRMATION,
                         accept,
                         0);
@@ -1353,7 +1345,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
         } else if (!callerIsSystemOrActiveOrManagedUser(service, TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
-        } else if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        } else if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
@@ -1477,7 +1469,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
         } else if (!callerIsSystemOrActiveOrManagedUser(service, TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
-        } else if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        } else if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1550,7 +1542,6 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
 
-        Util.enforceCallingUidIsNotPcc("AdapterServiceBinder.startRfcommListener");
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
         return service.startRfcommListener(name, uuid, pendingIntent, source);
     }
@@ -1592,7 +1583,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
         requireNonNull(modeToProfileBundle);
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1630,7 +1621,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystem(TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1647,12 +1638,11 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (service == null) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
         }
-        if (!enforceConnectPermissionForDataDelivery(
-                service, source, TAG, "isDualModeAudioEnabled")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "isDualModeAudioEnabled")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
-        if (!Utils.isDualModeAudioEnabled()) {
+        if (!Util.isDualModeAudioEnabled()) {
             return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
         }
 
@@ -1671,13 +1661,13 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
         requireNonNull(callback);
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
         // If LE only mode is enabled, the dual mode audio feature is disabled
-        if (!Utils.isDualModeAudioEnabled()) {
+        if (!Util.isDualModeAudioEnabled()) {
             return BluetoothStatusCodes.FEATURE_NOT_SUPPORTED;
         }
 
@@ -1697,13 +1687,13 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
         requireNonNull(callback);
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
         service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
         if (!service.getPreferredAudioProfilesCallbacks().unregister(callback)) {
-            Log.e(TAG, method + "(): callback was never " + "registered");
+            Log.e(TAG, method + "(): callback was never registered");
             return BluetoothStatusCodes.ERROR_CALLBACK_NOT_REGISTERED;
         }
         return BluetoothStatusCodes.SUCCESS;
@@ -1721,7 +1711,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
         requireNonNull(callback);
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1742,7 +1732,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
         requireNonNull(callback);
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1861,7 +1851,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
     }
 
     @Override
-    public void getProfileOneway(int profileId, IBluetoothProfileCallback callback) {
+    public void getProfile(int profileId, IBluetoothProfileCallback callback) {
         AdapterService service = getService();
         if (service == null) {
             return;
@@ -1882,7 +1872,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1907,7 +1897,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             throw new IllegalStateException(
                     "Caller is not the system or part of the active/managed user");
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothDevice.ACTIVE_AUDIO_DEVICE_POLICY_DEFAULT;
         }
 
@@ -1927,7 +1917,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1952,7 +1942,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             throw new IllegalStateException(
                     "Caller is not the system or part of the active/managed user");
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return true;
         }
 
@@ -1972,7 +1962,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, method)) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, method)) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, method)) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -1984,10 +1974,8 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         deviceProp.setOnHeadDetectionEnabledState(enabledState);
         Log.d(
                 TAG,
-                "Successfully set on-head detection enabled state for device "
-                        + device
-                        + " with value: "
-                        + enabledState);
+                ("Successfully set on-head detection enabled state for device " + device)
+                        + (" with value: " + enabledState));
         return BluetoothStatusCodes.SUCCESS;
     }
 
@@ -2001,7 +1989,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "setOnHead")) {
             return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, "setOnHead")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "setOnHead")) {
             return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
         }
 
@@ -2013,10 +2001,8 @@ class AdapterServiceBinder extends IBluetooth.Stub {
         deviceProp.setOnHeadDetectionState(state);
         Log.d(
                 TAG,
-                "Successfully set on-head detection state for device "
-                        + device
-                        + " with value: "
-                        + state);
+                ("Successfully set on-head detection state for device " + device)
+                        + (" with value: " + state));
         return BluetoothStatusCodes.SUCCESS;
     }
 
@@ -2063,7 +2049,7 @@ class AdapterServiceBinder extends IBluetooth.Stub {
             throw new IllegalStateException(
                     "Caller is not the system or part of the active/managed user");
         }
-        if (!enforceConnectPermissionForDataDelivery(service, source, TAG, "getKeyMissingCount")) {
+        if (!enforceConnectForDataDelivery(service, source, TAG, "getKeyMissingCount")) {
             return -1;
         }
 
@@ -2155,5 +2141,182 @@ class AdapterServiceBinder extends IBluetooth.Stub {
     @SuppressLint("AndroidFrameworkRequiresPermission")
     public boolean isBroadcastActive(AttributionSource attributionSource) {
         return true;
+    }
+
+    @Override
+    public boolean isAdapterSuspendSupported(AttributionSource source) {
+        var service = getService();
+        if (service == null) {
+            return false;
+        }
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+        return service.isAdapterSuspendSupported();
+    }
+
+    @Override
+    public void registerForAdapterSuspendCallbacks(
+            IAdapterSuspendCallbacks callbacks, AttributionSource source) {
+        requireNonNull(callbacks);
+        var service = getService();
+        if (service == null) {
+            return;
+        }
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+        service.registerForAdapterSuspendCallbacks(callbacks);
+    }
+
+    @Override
+    public void unregisterForAdapterSuspendCallbacks(
+            IAdapterSuspendCallbacks callbacks, AttributionSource source) {
+        requireNonNull(callbacks);
+        var service = getService();
+        if (service == null) {
+            return;
+        }
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+        service.unregisterForAdapterSuspendCallbacks(callbacks);
+    }
+
+    private static void logFetchUuidsMetric(BluetoothDevice device, int transport, int uid) {
+        MetricsLogger.getInstance().cacheCount(BluetoothProtoEnums.SDP_FETCH_UUID_REQUEST, 1);
+
+        int state = BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__STATE_UNKNOWN;
+        if (transport == TRANSPORT_LE) {
+            state = BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__LE;
+        } else if (transport == TRANSPORT_BREDR) {
+            state = BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__CLASSIC;
+        }
+        int eventType =
+                BluetoothStatsLog
+                        .BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__FETCH_UUIDS_WITH_SDP;
+        MetricsLogger.getInstance().logBluetoothEvent(device, eventType, state, uid);
+    }
+
+    @Override
+    public boolean setCarManufacturerName(
+            BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service =
+                validateAndGetRdiService(device, value, source, "setCarManufacturerName");
+        if (service == null) {
+            return false;
+        }
+        return service.setCarManufacturerName(device, value);
+    }
+
+    @Override
+    public boolean setCarModelName(BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service = validateAndGetRdiService(device, value, source, "setCarModelName");
+        if (service == null) {
+            return false;
+        }
+        return service.setCarModelName(device, value);
+    }
+
+    @Override
+    public boolean setCarModelYear(BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service = validateAndGetRdiService(device, value, source, "setCarModelYear");
+        if (service == null) {
+            return false;
+        }
+        return service.setCarModelYear(device, value);
+    }
+
+    @Override
+    public boolean setHeadUnitManufacturerName(
+            BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service =
+                validateAndGetRdiService(device, value, source, "setHeadUnitManufacturerName");
+        if (service == null) {
+            return false;
+        }
+        return service.setHeadUnitManufacturerName(device, value);
+    }
+
+    @Override
+    public boolean setHeadUnitModelName(
+            BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service =
+                validateAndGetRdiService(device, value, source, "setHeadUnitModelName");
+        if (service == null) {
+            return false;
+        }
+        return service.setHeadUnitModelName(device, value);
+    }
+
+    @Override
+    public boolean setHeadUnitBuild(
+            BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service =
+                validateAndGetRdiService(device, value, source, "setHeadUnitBuild");
+        if (service == null) {
+            return false;
+        }
+        return service.setHeadUnitBuild(device, value);
+    }
+
+    @Override
+    public boolean setHeadUnitSoftwareVersion(
+            BluetoothDevice device, String value, AttributionSource source) {
+        AdapterService service =
+                validateAndGetRdiService(device, value, source, "setHeadUnitSoftwareVersion");
+        if (service == null) {
+            return false;
+        }
+        return service.setHeadUnitSoftwareVersion(device, value);
+    }
+
+    @Override
+    public int startTakSession(
+            BluetoothDevice device,
+            byte[] key,
+            ParcelUuid uuid,
+            IBluetoothTakCallback callback,
+            AttributionSource source) {
+        requireNonNull(device);
+        requireNonNull(key);
+        requireNonNull(uuid);
+        requireNonNull(callback);
+        if (key.length != 16) {
+            throw new IllegalArgumentException("TAK key must be 16 bytes long");
+        }
+        AdapterService service = getService();
+        if (service == null) {
+            return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ENABLED;
+        }
+        if (!callerIsSystemOrActiveOrManagedUser(service, TAG, "startTakSession")) {
+            return BluetoothStatusCodes.ERROR_BLUETOOTH_NOT_ALLOWED;
+        }
+        if (!enforceConnectForDataDelivery(service, source, TAG, "startTakSession")) {
+            return BluetoothStatusCodes.ERROR_MISSING_BLUETOOTH_CONNECT_PERMISSION;
+        }
+
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+        int eventType =
+                BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__TAK_SESSION;
+        int state = BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__STATE__START;
+        MetricsLogger.getInstance().logBluetoothEvent(device, eventType, state, source.getUid());
+
+        int statusCode = service.startTakSession(device, key, uuid, callback);
+        if (statusCode != BluetoothStatusCodes.SUCCESS) {
+            eventType =
+                    BluetoothStatsLog
+                            .BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__TAK_SESSION_FAIL;
+            state = MetricsLogger.getTakSessionFailState(statusCode);
+            MetricsLogger.getInstance()
+                    .logBluetoothEvent(device, eventType, state, source.getUid());
+        }
+        return statusCode;
+    }
+
+    @Override
+    public TakStatus.InnerParcel getTakStatus(BluetoothDevice device, AttributionSource source) {
+        requireNonNull(device);
+        var service = getServiceAndEnforceCallerUserAndConnect(source, "getTakStatus");
+        if (service == null) {
+            return null;
+        }
+        service.enforceCallingOrSelfPermission(BLUETOOTH_PRIVILEGED, null);
+        TakStatus status = service.getTakStatus(device);
+        return status != null ? status.getParcel() : null;
     }
 }

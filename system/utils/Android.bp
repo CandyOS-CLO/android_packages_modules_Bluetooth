@@ -20,6 +20,7 @@ cc_library_static {
         "packages/modules/Bluetooth/system/stack/include",
     ],
     srcs: ["src/bt_utils.cc"],
+    static_libs: ["libbluetooth_sysprop"],
     target: {
         android: {
             shared_libs: [

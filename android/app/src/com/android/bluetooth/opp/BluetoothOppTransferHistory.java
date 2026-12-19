@@ -58,7 +58,6 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.android.bluetooth.BluetoothMethodProxy;
 import com.android.bluetooth.R;
-import com.android.bluetooth.Utils;
 
 /**
  * View showing the user's finished bluetooth opp transfers that the user does not confirm.
@@ -86,7 +85,6 @@ public class BluetoothOppTransferHistory extends Activity
     @Override
     public void onCreate(Bundle icicle) {
         super.onCreate(icicle);
-        Utils.setEdgeToEdge(this);
 
         ViewCompat.setOnApplyWindowInsetsListener(
                 findViewById(android.R.id.content),
@@ -353,7 +351,7 @@ public class BluetoothOppTransferHistory extends Activity
     private void updateNotificationWhenBtDisabled() {
         BluetoothAdapter adapter = getSystemService(BluetoothManager.class).getAdapter();
         if (!adapter.isEnabled()) {
-            Log.v(TAG, "Bluetooth is not enabled, update notification manually.");
+            Log.d(TAG, "Bluetooth is not enabled, update notification manually.");
             mNotifier.updateNotification();
         }
     }

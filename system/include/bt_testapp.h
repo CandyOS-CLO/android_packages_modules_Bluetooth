@@ -176,14 +176,13 @@ typedef struct {
 typedef struct {
   size_t size;
   // GATT common APIs (Both client and server)
-  tGATT_IF (*Register)(bluetooth::Uuid& p_app_uuid128, bluetooth::stack::tGATT_CBACK* p_cb_info,
+  AppId (*Register)(bluetooth::Uuid& p_app_uuid128, bluetooth::stack::AppCallbacks* p_cb_info,
                        bool eatt_support);
-  void (*Deregister)(tGATT_IF gatt_if);
-  void (*StartIf)(tGATT_IF gatt_if);
-  bool (*Connect)(tGATT_IF gatt_if, RawAddress bd_addr, bool is_direct,
+  void (*Deregister)(AppId gatt_if);
+  bool (*Connect)(AppId gatt_if, RawAddress bd_addr, bool is_direct,
                   tBT_TRANSPORT transport);
   tGATT_STATUS (*Disconnect)(uint16_t conn_id);
-  bool (*Listen)(tGATT_IF gatt_if, bool start, RawAddress& bd_addr);
+  bool (*Listen)(AppId gatt_if, bool start, RawAddress& bd_addr);
 
   // GATT Client APIs
   tGATT_STATUS (*cConfigureMTU)(uint16_t conn_id, uint16_t mtu);

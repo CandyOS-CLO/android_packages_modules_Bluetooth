@@ -839,25 +839,32 @@ public final class BluetoothCodecConfig implements Parcelable {
     @Hide
     @RequiresNoPermission
     public boolean sameCodecSpecificParameters(BluetoothCodecConfig other) {
-        if (other == null && !Objects.equals(mCodecType, other.mCodecType)) {
+        if (other == null || !Objects.equals(mCodecType, other.mCodecType)) {
             return false;
         }
-        switch (getCodecType()) {
-            case SOURCE_CODEC_TYPE_AAC:
-            case SOURCE_CODEC_TYPE_LDAC:
-            case SOURCE_CODEC_TYPE_OPUS:
-                if (mCodecSpecific1 != other.mCodecSpecific1) {
-                  return false;
-                }
-            // fall through
-            case SOURCE_CODEC_TYPE_APTX_ADAPTIVE:
-                if (other.mCodecSpecific4 > 0) {
-                    return false;
-                }
-            // fall through
-            default:
-                return true;
+        BluetoothCodecType codecType = getExtendedCodecType();
+        if (codecType != null) {
+            long codecId = codecType.getCodecId();
+            if (codecId == BluetoothCodecType.CODEC_ID_APTX_AD) {
+                return other.mCodecSpecific4 <= 0;
+            }
+            if (codecId == BluetoothCodecType.CODEC_ID_LHDCV5) {
+                return mCodecSpecific1 == other.mCodecSpecific1;
+            }
+            if (codecId == BluetoothCodecType.CODEC_ID_AAC
+                    || codecId == BluetoothCodecType.CODEC_ID_LDAC
+                    || codecId == BluetoothCodecType.CODEC_ID_SONY_LDAC
+                    || codecId == BluetoothCodecType.CODEC_ID_OPUS) {
+                return mCodecSpecific1 == other.mCodecSpecific1 && other.mCodecSpecific4 <= 0;
+            }
+            if (codecType.getNativeCodecType() == SOURCE_CODEC_TYPE_INVALID) {
+                return mCodecSpecific1 == other.mCodecSpecific1
+                        && mCodecSpecific2 == other.mCodecSpecific2
+                        && mCodecSpecific3 == other.mCodecSpecific3
+                        && mCodecSpecific4 == other.mCodecSpecific4;
+            }
         }
+        return true;
     }
 
     /**

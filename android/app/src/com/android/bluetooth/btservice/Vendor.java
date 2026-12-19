@@ -69,7 +69,6 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothStatusCodes;
 
-import com.android.bluetooth.Utils;
 
 import android.os.SystemProperties;
 import android.content.BroadcastReceiver;

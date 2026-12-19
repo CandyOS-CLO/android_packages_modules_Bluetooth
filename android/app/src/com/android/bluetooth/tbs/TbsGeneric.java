@@ -23,6 +23,7 @@ import static com.android.bluetooth.telephony.BluetoothInCallService.Result;
 
 import static java.util.Objects.requireNonNull;
 
+import com.android.bluetooth.Util;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothLeAudio;
@@ -34,10 +35,10 @@ import android.content.IntentFilter;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.ParcelUuid;
+import android.sysprop.bluetooth.Core;
 import android.util.Log;
 import static android.bluetooth.IBluetoothLeAudio.LE_AUDIO_GROUP_ID_INVALID;
 
-import com.android.bluetooth.Utils;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.le_audio.ContentControlIdKeeper;
 
@@ -199,7 +200,7 @@ public class TbsGeneric {
     }
 
     public synchronized void cleanup() {
-        Log.d(TAG, "cleanup");
+        Log.v(TAG, "cleanup");
 
         if (mIsInitialized) {
             mAdapterService.unregisterReceiver(mReceiver);
@@ -364,7 +365,7 @@ public class TbsGeneric {
         }
 
         if (callback != null) {
-            Log.d(TAG, "ccid=" + bearer.ccid);
+            Log.v(TAG, "ccid=" + bearer.ccid);
             callback.onBearerRegistered(bearer.ccid);
         }
 
@@ -416,7 +417,7 @@ public class TbsGeneric {
         }
 
         if (requestEntry == null) {
-            Log.d(TAG, "requestEntry is null");
+            Log.v(TAG, "requestEntry is null");
             return;
         }
 
@@ -641,7 +642,7 @@ public class TbsGeneric {
 
         TbsCall tbsCall = mCurrentCallsList.get(callIndex);
         if (tbsCall.getState() == state) {
-            if (Utils.isTmapPtsTestMode()) {
+            if (Util.isTmapPtsTestMode()) {
                 if (state == 0) {
                     Log.e(TAG, "need to send incoming call again");
                     mTbsGatt.setIncomingCall(1, tbsCall.getUri());
@@ -765,7 +766,7 @@ public class TbsGeneric {
             return false;
         }
 
-        final var leAudio = mAdapterService.getLeAudioService();
+        final var leAudio = mAdapterService.getProfileManager().getLeAudio();
         if (leAudio.isEmpty()) {
             Log.w(TAG, "LeAudio service not available");
             return false;
@@ -797,7 +798,17 @@ public class TbsGeneric {
         int opResult = -1;
         if (args.length == 0) {
             Log.d(TAG, "processCallControlOp(): Invalid length");
-            opResult =TbsGatt.CALL_CONTROL_POINT_RESULT_OPERATION_NOT_POSSIBLE;
+            opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_OPERATION_NOT_POSSIBLE;
+            mTbsGatt.setCallControlPointResult(device, opcode, 0, opResult);
+            return;
+        }
+
+        if (opcode == TbsGatt.CALL_CONTROL_POINT_OPCODE_ACCEPT) {
+            final var leAudio = mAdapterService.getProfileManager().getLeAudio();
+            if (!leAudio.isEmpty()) {
+                Log.d(TAG, "processCallControlOp(): clear cached ccp ops");
+                leAudio.get().clearCachedRemoteCcpOps();
+            }
         }
 
         int callIndex = args[0];
@@ -814,6 +825,8 @@ public class TbsGeneric {
         if (call != null && !isCallStateTransitionValid(call.getState(), opcode)) {
             Log.d(TAG, "processCallControlOp(): ccp state mismatch");
             opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_STATE_MISMATCH;
+            mTbsGatt.setCallControlPointResult(device, opcode, 0, opResult);
+            return;
         }
 
         Bearer bearer = entry.getValue();
@@ -824,17 +837,15 @@ public class TbsGeneric {
         if (opcode == TbsGatt.CALL_CONTROL_POINT_OPCODE_ACCEPT) {
             bearer.callback.onAcceptCall(requestId, callId);
             opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_SUCCESS;
-            final var leAudio = mAdapterService.getLeAudioService();
-            if (!leAudio.isEmpty()) {
-                Log.d(TAG, "processCallControlOp(): clear cached ccp ops");
-                leAudio.get().clearCachedRemoteCcpOps();
-            }
         } else if (opcode == TbsGatt.CALL_CONTROL_POINT_OPCODE_TERMINATE) {
             bearer.callback.onTerminateCall( requestId, callId);
             opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_SUCCESS;
         } else if (opcode == TbsGatt.CALL_CONTROL_POINT_OPCODE_LOCAL_HOLD) {
             if ((bearer.capabilities & Capability.HOLD_CALL) == 0) {
                 opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_OPCODE_NOT_SUPPORTED;
+            } else if (call != null && call.getState() == BluetoothLeCall.STATE_INCOMING) {
+                Log.w(TAG, "processCallControlOp(): Cannot hold incoming call");
+                opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_OPERATION_NOT_POSSIBLE;
             } else {
                 bearer.callback.onHoldCall(requestId, callId);
                 opResult = TbsGatt.CALL_CONTROL_POINT_RESULT_SUCCESS;
@@ -871,7 +882,7 @@ public class TbsGeneric {
 
                 @Override
                 public boolean isInbandRingtoneEnabled(BluetoothDevice device) {
-                    final var leAudio = mAdapterService.getLeAudioService();
+                    final var leAudio = mAdapterService.getProfileManager().getLeAudio();
                     if (leAudio.isEmpty()) {
                         Log.i(TAG, "LeAudio service not available");
                         return false;
@@ -902,13 +913,13 @@ public class TbsGeneric {
                         }
 
                         if (opcode == TbsGatt.CALL_CONTROL_POINT_OPCODE_ACCEPT) {
-                            if (isDeviceGroupAlreadyActive(device)|| Utils.isPtsTestMode()) {
+                            if (isDeviceGroupAlreadyActive(device)|| Core.IsPtsModeEnabled()) {
                                 Log.d(TAG, "onCallControlPointRequest: Device Already part of "+
                                            "Active group, process answering the call now.");
                                 processCallControlOp(device, opcode, args);
                                 return;
                             } else {
-                                final var leAudio = mAdapterService.getLeAudioService();
+                                final var leAudio = mAdapterService.getProfileManager().getLeAudio();
                                 if (!leAudio.isEmpty()) {
                                     Log.d(TAG, "onCallControlPointRequest: caching ccp operation");
                                     leAudio.get().cacheRemoteCcpOps(opcode, args);
@@ -1060,7 +1071,7 @@ public class TbsGeneric {
     }
 
     private synchronized void setForegroundBearer(Bearer bearer) {
-        Log.d(TAG, "setForegroundBearer: bearer=" + bearer);
+        Log.v(TAG, "setForegroundBearer: bearer=" + bearer);
 
         if (bearer == null) {
             mTbsGatt.setBearerProviderName(DEFAULT_PROVIDER_NAME);
@@ -1082,10 +1093,11 @@ public class TbsGeneric {
     }
 
     private synchronized void notifyCclc() {
-        Log.d(TAG, "notifyCclc");
+        Log.v(TAG, "notifyCclc");
 
         mAdapterService
-                .getLeAudioService()
+                .getProfileManager()
+                .getLeAudio()
                 .ifPresent(
                         leAudio -> {
                             if (mCurrentCallsList.size() > 0) {
@@ -1153,7 +1165,7 @@ public class TbsGeneric {
             return false;
         }
 
-        final var leAudio = mAdapterService.getLeAudioService();
+        final var leAudio = mAdapterService.getProfileManager().getLeAudio();
         if (leAudio.isEmpty()) {
             Log.w(TAG, "shouldBlockTbsForBroadcastReceiver: LeAudioService is not available");
             return false;

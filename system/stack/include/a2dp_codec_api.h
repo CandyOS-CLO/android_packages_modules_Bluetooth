@@ -61,7 +61,10 @@ public:
   // Returns the codec entry on success, otherwise nullptr.
   static A2dpCodecConfig* createCodec(
           btav_a2dp_codec_index_t codec_index,
-          btav_a2dp_codec_priority_t codec_priority = BTAV_A2DP_CODEC_PRIORITY_DEFAULT);
+          btav_a2dp_codec_priority_t codec_priority = BTAV_A2DP_CODEC_PRIORITY_DEFAULT,
+          btav_a2dp_codec_sample_rate_t supported_pcm_sample_rates =
+                  BTAV_A2DP_CODEC_SAMPLE_RATE_NONE,
+          std::optional<btav_a2dp_codec_info_t> codec_info = std::nullopt);
 
   virtual ~A2dpCodecConfig() = 0;
 
@@ -271,7 +274,8 @@ public:
   // Initializes all supported codecs.
   // Returns true if at least one Source codec and one Sink codec were
   // initialized, otherwise false.
-  bool init();
+  bool init(btav_a2dp_codec_sample_rate_t supported_pcm_sample_rates =
+                    BTAV_A2DP_CODEC_SAMPLE_RATE_NONE);
 
   // Finds the Source codec that corresponds to the A2DP over-the-air
   // |p_codec_info| information.
@@ -681,13 +685,15 @@ btav_a2dp_codec_index_t A2DP_SourceCodecIndex(const uint8_t* p_codec_info);
 btav_a2dp_codec_index_t A2DP_SinkCodecIndex(const uint8_t* p_codec_info);
 
 // Gets the A2DP codec name for a given |codec_index|.
-const char* A2DP_CodecIndexStr(btav_a2dp_codec_index_t codec_index);
+std::string A2DP_CodecIndexStr(btav_a2dp_codec_index_t codec_index);
 
 // Initializes A2DP codec-specific information into |AvdtpSepConfig|
 // configuration entry pointed by |p_cfg|. The selected codec is defined
 // by |codec_index|.
 // Returns true on success, otherwise false.
-bool A2DP_InitCodecConfig(btav_a2dp_codec_index_t codec_index, AvdtpSepConfig* p_cfg);
+bool A2DP_InitCodecConfig(btav_a2dp_codec_index_t codec_index, AvdtpSepConfig* p_cfg,
+                          btav_a2dp_codec_sample_rate_t supported_pcm_sample_rates =
+                                  BTAV_A2DP_CODEC_SAMPLE_RATE_NONE);
 
 // Gets the A2DP effective frame size that each encoded media frame should not
 // exceed this value.

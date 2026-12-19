@@ -26,6 +26,7 @@
 #include "stack/include/a2dp_aac.h"
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <string.h>
 
 #include <algorithm>
@@ -38,7 +39,6 @@
 #include "gd/common/utils.h"
 #include "hardware/bt_av.h"
 #include "internal_include/bt_trace.h"
-#include "osi/include/properties.h"
 #include "stack/include/a2dp_aac_constants.h"
 #include "stack/include/a2dp_aac_decoder.h"
 #include "stack/include/a2dp_aac_encoder.h"
@@ -143,7 +143,7 @@ static tA2DP_STATUS A2DP_CodecInfoMatchesCapabilityAac(const tA2DP_AAC_CIE* p_ca
 // The result is stored in |p_result|. Returns A2DP_SUCCESS on success,
 // otherwise the corresponding A2DP error status code.
 static bool A2DP_BuildInfoAac(uint8_t media_type, const tA2DP_AAC_CIE* p_ie, uint8_t* p_result) {
-  if (p_ie == NULL || p_result == NULL) {
+  if (p_ie == nullptr || p_result == nullptr) {
     return false;
   }
 
@@ -193,7 +193,7 @@ static tA2DP_STATUS A2DP_ParseInfoAac(tA2DP_AAC_CIE* p_ie, const uint8_t* p_code
   uint8_t media_type;
   tA2DP_CODEC_TYPE codec_type;
 
-  if (p_ie == NULL || p_codec_info == NULL) {
+  if (p_ie == nullptr || p_codec_info == nullptr) {
     return AVDTP_UNSUPPORTED_CONFIGURATION;
   }
 
@@ -641,7 +641,7 @@ std::string A2DP_CodecInfoStringAac(const uint8_t* p_codec_info) {
 
 const tA2DP_ENCODER_INTERFACE* A2DP_GetEncoderInterfaceAac(const uint8_t* p_codec_info) {
   if (!A2DP_IsCodecValidAac(p_codec_info)) {
-    return NULL;
+    return nullptr;
   }
 
   return &a2dp_encoder_interface_aac;
@@ -649,7 +649,7 @@ const tA2DP_ENCODER_INTERFACE* A2DP_GetEncoderInterfaceAac(const uint8_t* p_code
 
 const tA2DP_DECODER_INTERFACE* A2DP_GetDecoderInterfaceAac(const uint8_t* p_codec_info) {
   if (!A2DP_IsCodecValidAac(p_codec_info)) {
-    return NULL;
+    return nullptr;
   }
 
   return &a2dp_decoder_interface_aac;
@@ -660,8 +660,10 @@ static void aac_source_caps_initialize() {
     return;
   }
   a2dp_aac_source_caps =
-          (osi_property_get_bool("persist.bluetooth.a2dp_aac.vbr_supported", false) ||
-           osi_property_get_bool("persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled", false))
+          (bluetooth::os::GetSystemPropertyBool("persist.bluetooth.a2dp_aac.vbr_supported",
+                                                false) ||
+           bluetooth::os::GetSystemPropertyBool("persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled",
+                                                false))
                   ? a2dp_aac_vbr_source_caps
                   : a2dp_aac_cbr_source_caps;
 
@@ -1069,10 +1071,8 @@ tA2DP_STATUS A2dpCodecConfigAacBase::setCodecConfig(const uint8_t* p_peer_codec_
     }
   } while (false);
   if (codec_config_.sample_rate == BTAV_A2DP_CODEC_SAMPLE_RATE_NONE) {
-    log::error(
-            "cannot match sample frequency: source caps = 0x{:x} peer info = "
-            "0x{:x}",
-            p_a2dp_aac_caps->sampleRate, peer_info_cie.sampleRate);
+    log::error("cannot match sample frequency: source caps = 0x{:x} peer info = 0x{:x}",
+               p_a2dp_aac_caps->sampleRate, peer_info_cie.sampleRate);
     status = A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY;
     goto fail;
   }
@@ -1137,10 +1137,8 @@ tA2DP_STATUS A2dpCodecConfigAacBase::setCodecConfig(const uint8_t* p_peer_codec_
     }
   } while (false);
   if (codec_config_.bits_per_sample == BTAV_A2DP_CODEC_BITS_PER_SAMPLE_NONE) {
-    log::error(
-            "cannot match bits per sample: default = 0x{:x} user preference = "
-            "0x{:x}",
-            a2dp_aac_default_config.bits_per_sample, codec_user_config_.bits_per_sample);
+    log::error("cannot match bits per sample: default = 0x{:x} user preference = 0x{:x}",
+               a2dp_aac_default_config.bits_per_sample, codec_user_config_.bits_per_sample);
     status = A2DP_NOT_SUPPORTED_BIT_RATE;
     goto fail;
   }

@@ -69,29 +69,26 @@ struct AclScheduler::impl {
   }
 
   void ReportAclConnectionCompletion(
-          Address address, common::ContextualOnceCallback<void()> handle_outgoing_connection,
+          const ConnectionCompleteView& connection_complete,
+          common::ContextualOnceCallback<void()> handle_outgoing_connection,
           common::ContextualOnceCallback<void()> handle_incoming_connection,
-          common::ContextualOnceCallback<void(std::string)> handle_unknown_connection,
-          bool succeeded) {
+          common::ContextualOnceCallback<void(const std::string&)> handle_unknown_connection) {
     // Check if an outgoing request (a) exists, (b) is a Create Connection, (c) matches the received
     // address
+    auto address = connection_complete.GetBdAddr();
+    auto status = connection_complete.GetStatus();
     if (outgoing_entry_.has_value()) {
       auto entry = std::get_if<AclCreateConnectionQueueEntry>(&outgoing_entry_.value());
       if (entry != nullptr && entry->address == address) {
         // If so, clear the current entry and advance the queue
         outgoing_entry_.reset();
-        // If we cancelled this outgoing on purpose to let a colliding incoming connection win (see
-        // OnDeferredIncomingExpired), the controller emits a separate Connection Complete for the
-        // incoming, so the pending incoming survives a failed completion here. A successful one
-        // is matched to the outgoing like any other, and the pending incoming is dropped.
-        bool cancelled_for_incoming = cancelled_outgoing_address_set_.erase(address) != 0;
         handle_outgoing_connection();
         auto deferred = deferred_incoming_.find(address);
         if (deferred != deferred_incoming_.end()) {
           // The incoming request from the same peer was held back until this outgoing resolved.
           DeferredIncoming incoming = std::move(deferred->second);
           deferred_incoming_.erase(deferred);
-          if (succeeded) {
+          if (status == ErrorCode::SUCCESS) {
             log::info("Outgoing connection to {} succeeded, rejecting colliding incoming", address);
             incoming_connecting_address_set_.erase(address);
             incoming.reject.Invoke();
@@ -99,12 +96,12 @@ struct AclScheduler::impl {
             log::info("Outgoing connection to {} failed, accepting colliding incoming", address);
             incoming.accept.Invoke();
           }
-        } else if (incoming_connecting_address_set_.find(address) !=
-                   incoming_connecting_address_set_.end()) {
-          if (!cancelled_for_incoming || succeeded) {
-            log::warn("Incoming connection request also exists for {}", address);
-            incoming_connecting_address_set_.erase(address);
-          }
+        } else if (status == ErrorCode::SUCCESS && incoming_connecting_address_set_.find(address) !=
+                                                           incoming_connecting_address_set_.end()) {
+          // If the outgoing failed, the controller emits a separate Connection Complete for the
+          // incoming, so the pending incoming is kept.
+          log::warn("Incoming connection request also exists for {}", address);
+          incoming_connecting_address_set_.erase(address);
         }
         try_dequeue_next_operation();
         return;
@@ -140,7 +137,6 @@ struct AclScheduler::impl {
       log::info("Outgoing connection to {} failed to start, accepting incoming", entry->address);
       incoming.accept.Invoke();
     }
-    cancelled_outgoing_address_set_.erase(entry->address);
     outgoing_entry_.reset();
     try_dequeue_next_operation();
   }
@@ -165,7 +161,6 @@ struct AclScheduler::impl {
         DeferredIncoming incoming = std::move(deferred->second);
         deferred_incoming_.erase(deferred);
         log::info("Outgoing connection to {} cancelled by the user, accepting incoming", address);
-        cancelled_outgoing_address_set_.insert(address);
         incoming.accept.Invoke();
       }
       return;
@@ -244,7 +239,6 @@ struct AclScheduler::impl {
     DeferredIncoming incoming = std::move(it->second);
     deferred_incoming_.erase(it);
     log::info("Outgoing connection to {} still pending, cancelling it to accept incoming", address);
-    cancelled_outgoing_address_set_.insert(address);
     incoming.cancel_outgoing.Invoke();
     incoming.accept.Invoke();
   }
@@ -356,7 +350,6 @@ struct AclScheduler::impl {
     pending_outgoing_operations_.clear();
     outgoing_entry_.reset();
     incoming_connecting_address_set_.clear();
-    cancelled_outgoing_address_set_.clear();
     deferred_incoming_.clear();
     in_flight_connected_rnrs_.clear();
     log::info("AclScheduler stopped: state cleared.");
@@ -407,7 +400,6 @@ private:
             stopped_, pending_outgoing_operations_.empty(), outgoing_entry_.has_value(),
             incoming_connecting_address_set_.empty());
 
-
     // log the contents of the pending_outgoing_operations_
     if (!pending_outgoing_operations_.empty()) {
       std::stringstream log_message;
@@ -418,7 +410,6 @@ private:
       log::info("{}", log_message.str());
     }
 
-
     // Aggregate contents of the incoming_connecting_address_set_
     if (!incoming_connecting_address_set_.empty()) {
       std::stringstream log_message;
@@ -428,7 +419,6 @@ private:
       }
       log::info("{}", log_message.str());
     }
-
 
     // Aggregate contents of the outgoing_entry_
     if (outgoing_entry_.has_value()) {
@@ -542,11 +532,6 @@ private:
   };
   std::map<Address, DeferredIncoming> deferred_incoming_;
   uint64_t next_deferred_id_ = 0;
-  // Addresses whose outstanding outgoing Create Connection we cancelled on purpose to resolve a
-  // page/accept collision in favor of an incoming connection. Used to avoid erasing the pending
-  // incoming when the cancelled outgoing's failed completion arrives (a successful one means our
-  // connection won after all, and the pending incoming is dropped).
-  std::unordered_set<Address> cancelled_outgoing_address_set_;
   std::unordered_set<Address> in_flight_connected_rnrs_;
   std::function<bool(Address)> is_already_connected_;
   bool stopped_ = false;
@@ -577,14 +562,14 @@ void AclScheduler::RegisterPendingIncomingConnection(Address address) {
 }
 
 void AclScheduler::ReportAclConnectionCompletion(
-        Address address, common::ContextualOnceCallback<void()> handle_outgoing_connection,
+        const ConnectionCompleteView& connection_complete,
+        common::ContextualOnceCallback<void()> handle_outgoing_connection,
         common::ContextualOnceCallback<void()> handle_incoming_connection,
-        common::ContextualOnceCallback<void(std::string)> handle_unknown_connection,
-        bool succeeded) {
+        common::ContextualOnceCallback<void(const std::string&)> handle_unknown_connection) {
   pimpl_->handler_->Call(&impl::ReportAclConnectionCompletion, common::Unretained(pimpl_.get()),
-                         address, std::move(handle_outgoing_connection),
+                         connection_complete, std::move(handle_outgoing_connection),
                          std::move(handle_incoming_connection),
-                         std::move(handle_unknown_connection), succeeded);
+                         std::move(handle_unknown_connection));
 }
 
 void AclScheduler::ReportOutgoingAclConnectionFailure() {

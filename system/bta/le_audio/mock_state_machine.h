@@ -27,6 +27,7 @@ public:
               (bluetooth::le_audio::LeAudioSourceAudioHalClient* source_unicast_client,
                bluetooth::le_audio::LeAudioSinkAudioHalClient* sink_unicast_client,
                bool is_active), (override));
+  // clang-format off
   MOCK_METHOD((bool), StartStream,
               (bluetooth::le_audio::LeAudioDeviceGroup * group,
                bluetooth::le_audio::types::LeAudioContextType context_type,
@@ -56,13 +57,13 @@ public:
               (override));
   MOCK_METHOD((void), StopStream, (bluetooth::le_audio::LeAudioDeviceGroup * group), (override));
   MOCK_METHOD((void), ProcessGattNotifEvent,
-              (uint8_t* value, uint16_t len, bluetooth::le_audio::types::ase* ase,
+              (const uint8_t* value, uint16_t len, bluetooth::le_audio::types::ase* ase,
                bluetooth::le_audio::LeAudioDevice* leAudioDevice,
                bluetooth::le_audio::LeAudioDeviceGroup* group),
               (override));
   MOCK_METHOD((void), ProcessGattCtpNotification,
               (bluetooth::le_audio::LeAudioDeviceGroup * group,
-               bluetooth::le_audio::LeAudioDevice* leAudioDevice, uint8_t* value, uint16_t len),
+               bluetooth::le_audio::LeAudioDevice* leAudioDevice, const uint8_t* value, uint16_t len),
               (override));
   MOCK_METHOD((void), ProcessHciNotifOnCigCreate,
               (bluetooth::le_audio::LeAudioDeviceGroup * group, uint8_t status, uint8_t cig_id,
@@ -106,6 +107,18 @@ public:
               (bluetooth::le_audio::LeAudioDeviceGroup * group,
                bluetooth::le_audio::LeAudioDevice* leAudioDevice),
               (override));
+  MOCK_METHOD((void), ProcessHciNotifOnCigAddConfig,
+              (bluetooth::le_audio::LeAudioDeviceGroup * group, uint8_t status, uint8_t cig_id,
+               uint8_t config_id),
+              (override));
+  MOCK_METHOD((void), ProcessHciNotifCisUpdated,
+              (bluetooth::le_audio::LeAudioDeviceGroup * group,
+               bluetooth::le_audio::LeAudioDevice* leAudioDevice,
+               const bluetooth::hci::iso_manager::cis_update_evt* event),
+              (override));
+  MOCK_METHOD((void), UpdateStreamConfiguration, (bluetooth::le_audio::LeAudioDeviceGroup * group),
+              (override));
+  // clang-format on
 
   static void SetMockInstanceForTesting(MockLeAudioGroupStateMachine* machine);
 };

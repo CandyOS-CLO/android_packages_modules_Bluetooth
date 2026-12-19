@@ -433,6 +433,19 @@ typedef enum {
   // For such devices, connect AVRCP immediately without the delay.
   INTEROP_AVRCP_SKIP_CONNECTION_DELAY,
 
+  // Some certain carkits disconnect ACL when DUT initiate SDP connection
+  // after pairing. These carkits wants to initiate SDP connection from
+  // their side. To fix this, DUT needs to delay running SDP by 1000ms
+  // after pairing.
+  INTEROP_DELAY_SDP_AFTER_PAIR,
+
+  // Disable auto-reconnection for specific devices to avoid race condition.
+  INTEROP_DISABLE_AUTO_CONNECT,
+
+  // Some peer devices send a VUP when disconnecting but without the intention
+  // of removing the bond information. In this case, just ignore the request.
+  INTEROP_IGNORE_VIRTUAL_UNPLUG,
+
   END_OF_INTEROP_LIST
 } interop_feature_t;
 

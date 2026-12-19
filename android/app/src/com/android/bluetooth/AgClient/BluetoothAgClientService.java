@@ -237,7 +237,7 @@ public class BluetoothAgClientService extends Service {
                  if (mHeadsetClientSco) {
                     //Processing AG connect audio as CLient SCO is already connected.
                     Log.d(TAG, "handleMessage():  connect Audio for AG " + msg.what);
-                    HeadsetService hs = mAdapterService.getHeadsetService().orElse(null);
+                    HeadsetService hs = mAdapterService.getProfileManager().getHeadset().orElse(null);
                     if (hs != null) {
                        Log.d(TAG, "Bluetooth headset is not null ");
                        hs.connectAudio();
@@ -253,7 +253,7 @@ public class BluetoothAgClientService extends Service {
                      mPendingAgSco = true;
                    } else  {
                      Log.d(TAG, "No need of Headset client sco. since no calls are present in HF");
-                     HeadsetService hs = mAdapterService.getHeadsetService().orElse(null);
+                     HeadsetService hs = mAdapterService.getProfileManager().getHeadset().orElse(null);
                      mPendingAgSco = false;
                      if (hs != null) {
                         hs.connectAudio();
@@ -273,7 +273,7 @@ public class BluetoothAgClientService extends Service {
                 } else {
                    //Process SCO connection for client normally.
                    HeadsetClientService mHeadsetClientService = 
-                                      mAdapterService.getHeadsetClientService().orElse(null);
+                                      mAdapterService.getProfileManager().getHeadsetClient().orElse(null);
                    mHeadsetClientService.connectAudioFromAgClient(device);
                 }
              }
@@ -320,7 +320,7 @@ public class BluetoothAgClientService extends Service {
                   if (mHeadsetAGSco || mHeadsetClientSco) {
                       Log.d(TAG, "Ongoing Sco during disconnection. Send fake call indicators");
                       dispatchFakeCallIndicators(mActiveHFDevice, CALL_END_INDICATORS);
-                      HeadsetService hs = mAdapterService.getHeadsetService().orElse(null);
+                      HeadsetService hs = mAdapterService.getProfileManager().getHeadset().orElse(null);
                       if (hs != null) {
                         Log.d(TAG, "send disconnect audio for AG if HF client device is disconnected");
                          hs.disconnectAudio();
@@ -331,7 +331,7 @@ public class BluetoothAgClientService extends Service {
                    mHeadsetClientConnection = false;
           }
        }
-       HeadsetService mHsService = mAdapterService.getHeadsetService().orElse(null);
+       HeadsetService mHsService = mAdapterService.getProfileManager().getHeadset().orElse(null);
        if (mHeadsetAGConnection && mHeadsetClientConnection) {
           if (mHsService != null) {
               mHsService.SetAGClientConnectionStatus(true);
@@ -365,7 +365,7 @@ public class BluetoothAgClientService extends Service {
              Log.d(TAG, "HEADSET_CLIENT SCO is connected");
              mHeadsetClientSco = true;
              mActiveHFDevice = device;
-             HeadsetService mHsService = mAdapterService.getHeadsetService().orElse(null);
+             HeadsetService mHsService = mAdapterService.getProfileManager().getHeadset().orElse(null);
              if (mHsService != null) {
                  mHsService.SetHfClientScoConnectionStatus(true);
              }
@@ -398,7 +398,7 @@ public class BluetoothAgClientService extends Service {
    public void dialOutgoingCall(String number) {
        Log.e(TAG, "dial outgoing call ");
        HeadsetClientService mHeadsetClientService = 
-                                      mAdapterService.getHeadsetClientService().orElse(null);
+                                      mAdapterService.getProfileManager().getHeadsetClient().orElse(null);
        /*BluetoothHeadsetClientCall call = 
                   mHeadsetClientService.toLegacyCall(mHeadsetClientService.dial(mActiveHFDevice, number));*/
        HfpClientCall call = 
@@ -427,7 +427,7 @@ public class BluetoothAgClientService extends Service {
    public List<BluetoothHeadsetClientCall>  getCurrentHfCalls(BluetoothDevice device) {
        Log.e(TAG, "getCurrentHfCalls()");
        HeadsetClientService mHeadsetClientService = 
-                                      mAdapterService.getHeadsetClientService().orElse(null);
+                                      mAdapterService.getProfileManager().getHeadsetClient().orElse(null);
        mUpdatecurrentHFCalls = mHeadsetClientService.getCurrentHfCalls(device);
        return mUpdatecurrentHFCalls;
    }
@@ -446,7 +446,7 @@ public class BluetoothAgClientService extends Service {
        } else {
          Log.e(TAG, "current calls is updated:");
          boolean status = fetchcallDetailsToUpdate(mCurrentCallsDuringSLC);
-         HeadsetService hs = mAdapterService.getHeadsetService().orElse(null);
+         HeadsetService hs = mAdapterService.getProfileManager().getHeadset().orElse(null);
          if (status) {
            switch (event) {
              case INCOMING_INDICATORS,

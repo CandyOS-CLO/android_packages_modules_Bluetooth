@@ -44,9 +44,9 @@
 #include "stack/include/a2dp_vendor_aptx_adaptive.h"
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <string.h>
 
-#include "osi/include/properties.h"
 #include "stack/include/a2dp_vendor.h"
 #include "stack/include/a2dp_vendor_aptx_adaptive_encoder.h"
 #include "stack/include/a2dp_codec_api.h"
@@ -667,10 +667,10 @@ bool A2DP_IsAptxAdaptiveDisabledForSoc() {
       "APACHE_VER_1_2_0",   "APACHE_VER_1_2_1",     "CHEROKEE_VER_2_0",
       "CHEROKEE_VER_2_0_1", "CHEROKEE_VER_2_1",     "CHEROKEE_VER_2_1_1",
   };
-  char soc_ver[PROPERTY_VALUE_MAX] = {'\0'};
-  osi_property_get("persist.vendor.qcom.bluetooth.soc_ver", soc_ver, "");
+  std::string soc_ver =
+          bluetooth::os::GetSystemProperty("persist.vendor.qcom.bluetooth.soc_ver").value_or("");
   for (const char* unsupported : kAptxAdaptiveUnsupportedSocVersions) {
-    if (!strcmp(soc_ver, unsupported)) {
+    if (soc_ver == unsupported) {
       log::info("aptX Adaptive disabled for unsupported SoC {}", soc_ver);
       return true;
     }

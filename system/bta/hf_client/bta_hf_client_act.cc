@@ -37,16 +37,19 @@
 #include "bta_hf_client_api.h"
 #include "bta_sys.h"
 #include "osi/include/alarm.h"
+#include "osi/include/allocator.h"
 #include "stack/include/btm_api_types.h"
 #include "stack/include/l2cap_interface.h"
 #include "stack/include/port_api.h"
+#include "stack/include/sdp_api.h"
 #include "stack/include/sdp_status.h"
 #include "bta/ag/bta_ag_int.h"
 
 
 using namespace bluetooth;
-bool mHfClientDeviceConnectionStatus = false;
+using bluetooth::legacy::stack::sdp::get_legacy_stack_sdp_api;
 
+bool mHfClientDeviceConnectionStatus = false;
 
 /*****************************************************************************
  *  Constants
@@ -67,7 +70,7 @@ bool mHfClientDeviceConnectionStatus = false;
  ******************************************************************************/
 void bta_hf_client_start_close(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("wrong handle to control block {}", p_data->hdr.layer_specific);
     return;
   }
@@ -103,7 +106,7 @@ void bta_hf_client_start_close(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_start_open(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("wrong handle to control block {}", p_data->hdr.layer_specific);
     return;
   }
@@ -113,12 +116,11 @@ void bta_hf_client_start_open(tBTA_HF_CLIENT_DATA* p_data) {
     client_cb->peer_addr = p_data->api_open.bd_addr;
   }
 
-  /* Check if RFCOMM has any incoming connection to avoid collision. */
+  // Check for incoming connection. If there is a collision, stop our outgoing attempt and trigger
+  // a retry timer.
   if (PORT_IsCollisionDetected(client_cb->peer_addr)) {
-    /* Let the incoming connection go through.                          */
-    /* Issue collision for now.                                         */
-    /* We will decide what to do when we find incoming connection later.*/
     bta_hf_client_collision_cback(BTA_SYS_CONN_OPEN, BTA_ID_HS, 0, client_cb->peer_addr);
+    return;
   }
 
   /* set role */
@@ -141,7 +143,7 @@ void bta_hf_client_start_open(tBTA_HF_CLIENT_DATA* p_data) {
 void bta_hf_client_rfc_open(tBTA_HF_CLIENT_DATA* p_data) {
   log::verbose("");
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -165,7 +167,7 @@ void bta_hf_client_rfc_open(tBTA_HF_CLIENT_DATA* p_data) {
 void bta_hf_client_rfc_acp_open(tBTA_HF_CLIENT_DATA* p_data) {
   log::verbose("");
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -217,9 +219,16 @@ void bta_hf_client_rfc_acp_open(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_rfc_fail(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
+  }
+
+  if (com_android_bluetooth_flags_hfp_sdp_cleanup_on_rfcomm_disconnect()) {
+    if (client_cb->p_disc_db != nullptr) {
+      (void)get_legacy_stack_sdp_api()->SDP_CancelServiceSearch(client_cb->p_disc_db);
+      osi_free_and_reset((void**)&client_cb->p_disc_db);
+    }
   }
 
   /* reinitialize stuff */
@@ -245,7 +254,7 @@ void bta_hf_client_rfc_fail(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_disc_fail(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -263,7 +272,7 @@ void bta_hf_client_disc_fail(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_open_fail(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -281,12 +290,19 @@ void bta_hf_client_open_fail(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_rfc_close(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
 
   bta_hf_client_at_reset(client_cb);
+
+  if (com_android_bluetooth_flags_hfp_sdp_cleanup_on_rfcomm_disconnect()) {
+    if (client_cb->p_disc_db != nullptr) {
+      (void)get_legacy_stack_sdp_api()->SDP_CancelServiceSearch(client_cb->p_disc_db);
+      osi_free_and_reset((void**)&client_cb->p_disc_db);
+    }
+  }
 
   bta_sys_conn_close(BTA_ID_HS, 1, client_cb->peer_addr);
 
@@ -325,7 +341,7 @@ void bta_hf_client_disc_int_res(tBTA_HF_CLIENT_DATA* p_data) {
 
   log::verbose("Status: {}", p_data->disc_result.status);
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -358,7 +374,7 @@ void bta_hf_client_disc_int_res(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_disc_acp_res(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -386,7 +402,7 @@ void bta_hf_client_disc_acp_res(tBTA_HF_CLIENT_DATA* p_data) {
  ******************************************************************************/
 void bta_hf_client_rfc_data(tBTA_HF_CLIENT_DATA* p_data) {
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }
@@ -437,7 +453,7 @@ void bta_hf_client_rfc_data(tBTA_HF_CLIENT_DATA* p_data) {
 void bta_hf_client_svc_conn_open(tBTA_HF_CLIENT_DATA* p_data) {
   log::verbose("");
   tBTA_HF_CLIENT_CB* client_cb = bta_hf_client_find_cb_by_handle(p_data->hdr.layer_specific);
-  if (client_cb == NULL) {
+  if (client_cb == nullptr) {
     log::error("cb not found for handle {}", p_data->hdr.layer_specific);
     return;
   }

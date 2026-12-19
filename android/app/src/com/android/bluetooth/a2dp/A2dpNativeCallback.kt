@@ -21,20 +21,14 @@ import android.bluetooth.BluetoothCodecConfig
 import android.bluetooth.BluetoothCodecStatus
 import android.util.Log
 import com.android.bluetooth.btservice.AdapterService
+import com.android.bluetooth.flags.Flags
 import com.android.bluetooth.profile.NativeCallback
 import com.android.internal.annotations.VisibleForTesting
 
+private const val TAG = "A2dpNativeCallback"
+
 class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService: A2dpService) :
     NativeCallback(adapterService) {
-
-    companion object {
-        private val TAG: String = A2dpNativeCallback::class.java.simpleName
-
-        // Match up with btav_audio_state_t enum of bt_av.h
-        const val AUDIO_STATE_REMOTE_SUSPEND = 0
-        const val AUDIO_STATE_STOPPED = 1
-        const val AUDIO_STATE_STARTED = 2
-    }
 
     @VisibleForTesting
     fun onConnectionStateChanged(address: ByteArray, state: Int, reason: Int) {
@@ -69,6 +63,9 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
 
     @VisibleForTesting
     fun isMandatoryCodecPreferred(address: ByteArray): Boolean {
+        if (Flags.a2dpStoreOptionalCodecsDisabledDevicesInNative()) {
+            throw IllegalStateException("a2dpStoreOptionalCodecsDisabledDevicesInNative")
+        }
         val enabled = a2dpService.getOptionalCodecsEnabled(getDevice(address))
 
         Log.d(TAG, "isMandatoryCodecPreferred: optional preference \$enabled")
@@ -80,5 +77,12 @@ class A2dpNativeCallback(adapterService: AdapterService, private val a2dpService
         Log.w(TAG, "Context Type: $contextType")
 
         a2dpService.setMetadataContext(contextType)
+    }
+
+    companion object {
+        // Match up with btav_audio_state_t enum of bt_av.h
+        const val AUDIO_STATE_REMOTE_SUSPEND = 0
+        const val AUDIO_STATE_STOPPED = 1
+        const val AUDIO_STATE_STARTED = 2
     }
 }

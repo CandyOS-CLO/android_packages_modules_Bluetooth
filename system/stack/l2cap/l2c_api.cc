@@ -38,6 +38,7 @@
 
 #include <base/location.h>
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
 #include <com_android_bluetooth_flags.h>
 
@@ -49,7 +50,6 @@
 #include "internal_include/bt_target.h"
 #include "main/shim/dumpsys.h"
 #include "main/shim/entry.h"
-#include "os/system_properties.h"
 #include "osi/include/allocator.h"
 #include "stack/gatt/gatt_int.h"
 #include "stack/include/bt_hdr.h"
@@ -79,13 +79,13 @@ uint16_t L2CA_RegisterWithSecurity(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_in
 }
 
 uint16_t L2CA_LeCreditDefault() {
-  static const uint16_t sL2CAP_LE_CREDIT_DEFAULT = bluetooth::os::GetSystemPropertyUint32Base(
+  static const uint16_t sL2CAP_LE_CREDIT_DEFAULT = bluetooth::os::GetSystemPropertyUint32(
           "bluetooth.l2cap.le.credit_default.value", L2CAP_LE_CREDIT_MAX);
   return sL2CAP_LE_CREDIT_DEFAULT;
 }
 
 uint16_t L2CA_LeCreditThreshold() {
-  static const uint16_t sL2CAP_LE_CREDIT_THRESHOLD = bluetooth::os::GetSystemPropertyUint32Base(
+  static const uint16_t sL2CAP_LE_CREDIT_THRESHOLD = bluetooth::os::GetSystemPropertyUint32(
           "bluetooth.l2cap.le.credit_threshold.value", L2CAP_LE_CREDIT_THRESHOLD);
   return sL2CAP_LE_CREDIT_THRESHOLD;
 }
@@ -117,9 +117,9 @@ uint16_t L2CA_Register(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_info, bool ena
                        tL2CAP_ERTM_INFO* p_ertm_info, uint16_t my_mtu, uint16_t required_remote_mtu,
                        uint16_t /* sec_level */) {
   const bool config_cfm_cb = (p_cb_info.pL2CA_ConfigCfm_Cb != nullptr);
-  const bool config_ind_cb = (p_cb_info.pL2CA_ConfigInd_Cb != nullptr);
   const bool data_ind_cb = (p_cb_info.pL2CA_DataInd_Cb != nullptr);
   const bool disconnect_ind_cb = (p_cb_info.pL2CA_DisconnectInd_Cb != nullptr);
+  const bool error_cb = (p_cb_info.pL2CA_Error_Cb != nullptr);
 
   tL2C_RCB* p_rcb;
   uint16_t vpsm = psm;
@@ -129,11 +129,11 @@ uint16_t L2CA_Register(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_info, bool ena
   **             for here because it is possible to be only a client
   **             or only a server.
   */
-  if (!config_cfm_cb || !data_ind_cb || !disconnect_ind_cb) {
+  if (!config_cfm_cb || !data_ind_cb || !disconnect_ind_cb || !error_cb) {
     log::error(
-            "L2CAP - no cb registering PSM: 0x{:04x} cfg_cfm:{} cfg_ind:{} data_ind:{} "
-            "discon_int:{}",
-            psm, config_cfm_cb, config_ind_cb, data_ind_cb, disconnect_ind_cb);
+            "L2CAP - no cb registering PSM: 0x{:04x} cfg_cfm:{} data_ind:{} discon_ind:{} "
+            "error_cb:{}",
+            psm, config_cfm_cb, data_ind_cb, disconnect_ind_cb, error_cb);
     return 0;
   }
 
@@ -145,22 +145,22 @@ uint16_t L2CA_Register(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_info, bool ena
 
   /* Check if this is a registration for an outgoing-only connection to */
   /* a dynamic PSM. If so, allocate a "virtual" PSM for the app to use. */
-  if ((psm >= 0x1001) && (p_cb_info.pL2CA_ConnectInd_Cb == NULL)) {
+  if ((psm >= 0x1001) && (p_cb_info.pL2CA_ConnectInd_Cb == nullptr)) {
     for (vpsm = 0x1002; vpsm < 0x8000; vpsm += 2) {
       p_rcb = l2cu_find_rcb_by_psm(vpsm);
-      if (p_rcb == NULL) {
+      if (p_rcb == nullptr) {
         break;
       }
     }
 
-    log::debug("L2CAP - Real PSM: 0x{:04x}  Virtual PSM: 0x{:04x}", psm, vpsm);
+    log::verbose("L2CAP - Real PSM: 0x{:04x}  Virtual PSM: 0x{:04x}", psm, vpsm);
   }
 
   /* If registration block already there, just overwrite it */
   p_rcb = l2cu_find_rcb_by_psm(vpsm);
-  if (p_rcb == NULL) {
+  if (p_rcb == nullptr) {
     p_rcb = l2cu_allocate_rcb(vpsm);
-    if (p_rcb == NULL) {
+    if (p_rcb == nullptr) {
       log::warn("L2CAP - no RCB available, PSM: 0x{:04x}  vPSM: 0x{:04x}", psm, vpsm);
       return 0;
     }
@@ -195,12 +195,12 @@ void L2CA_Deregister(uint16_t psm) {
   log::verbose("L2CAP - L2CA_Deregister() called for PSM: 0x{:04x}", psm);
 
   p_rcb = l2cu_find_rcb_by_psm(psm);
-  if (p_rcb != NULL) {
+  if (p_rcb != nullptr) {
     tL2C_LCB* p_lcb = &l2cb.lcb_pool[0];
     for (ii = 0; ii < MAX_L2CAP_LINKS; ii++, p_lcb++) {
       if (p_lcb->in_use) {
         p_ccb = p_lcb->ccb_queue.p_first_ccb;
-        if ((p_ccb == NULL) || (p_lcb->link_state == LST_DISCONNECTING)) {
+        if ((p_ccb == nullptr) || (p_lcb->link_state == LST_DISCONNECTING)) {
           continue;
         }
 
@@ -210,7 +210,7 @@ void L2CA_Deregister(uint16_t psm) {
         }
 
         if (p_ccb->p_rcb == p_rcb) {
-          l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, NULL);
+          l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, nullptr);
         }
       }
     }
@@ -237,10 +237,8 @@ uint16_t L2CA_AllocateLePSM(int lecoc_fixed_psm_slots) {
   uint8_t le_dynamic_psm_end = LE_DYNAMIC_PSM_END;
   uint8_t le_dynamic_psm_slots = LE_DYNAMIC_PSM_RANGE;
 
-  if (com_android_bluetooth_flags_lecoc_with_fixed_psm()) {
-    le_dynamic_psm_end = le_dynamic_psm_end - lecoc_fixed_psm_slots;
-    le_dynamic_psm_slots = le_dynamic_psm_slots - lecoc_fixed_psm_slots;
-  }
+  le_dynamic_psm_end = le_dynamic_psm_end - lecoc_fixed_psm_slots;
+  le_dynamic_psm_slots = le_dynamic_psm_slots - lecoc_fixed_psm_slots;
 
   log::verbose("last psm={}", psm);
   while (!done) {
@@ -420,33 +418,31 @@ uint16_t L2CA_RegisterLECoc(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_info, uin
   tL2C_RCB* p_rcb;
   uint16_t vpsm = psm;
   log::verbose("psm: 0x{:04x}", psm);
-  if (com_android_bluetooth_flags_lecoc_with_fixed_psm()) {
-    log::verbose("fixed_psm_slots: 0x{:04x}, lecoc_assigned_psm: 0x{:04x}",
-                 cfg.lecoc_fixed_psm_slots, cfg.lecoc_assigned_psm);
-    /*
-     * If the input PSM is not internally assigned one, Then Ensure same Fixed PSM
-     * is already not allocated
-     */
-    if (!cfg.lecoc_assigned_psm && psm >= (LE_DYNAMIC_PSM_END - cfg.lecoc_fixed_psm_slots) &&
-        psm < LE_DYNAMIC_PSM_END) {
-      if (!l2cb.le_dyn_psm_assigned[psm - LE_DYNAMIC_PSM_START]) {
-        // make sure the newly allocated psm is not used right now
-        if (l2cu_find_ble_rcb_by_psm(psm)) {
-          log::warn("supposedly-free PSM={} have allocated rcb!", psm);
-          return 0;
-        }
-        l2cb.le_dyn_psm_assigned[psm - LE_DYNAMIC_PSM_START] = true;
-        log::verbose("assigned PSM={}", psm);
-      } else {
-        log::error("PSM is already allocated: 0x{:04x}", psm);
+  log::verbose("fixed_psm_slots: 0x{:04x}, lecoc_assigned_psm: 0x{:04x}", cfg.lecoc_fixed_psm_slots,
+               cfg.lecoc_assigned_psm);
+  /*
+   * If the input PSM is not internally assigned one, Then Ensure same Fixed PSM
+   * is already not allocated
+   */
+  if (!cfg.lecoc_assigned_psm && psm >= (LE_DYNAMIC_PSM_END - cfg.lecoc_fixed_psm_slots) &&
+      psm < LE_DYNAMIC_PSM_END) {
+    if (!l2cb.le_dyn_psm_assigned[psm - LE_DYNAMIC_PSM_START]) {
+      // make sure the newly allocated psm is not used right now
+      if (l2cu_find_ble_rcb_by_psm(psm)) {
+        log::warn("supposedly-free PSM={} have allocated rcb!", psm);
         return 0;
       }
+      l2cb.le_dyn_psm_assigned[psm - LE_DYNAMIC_PSM_START] = true;
+      log::verbose("assigned PSM={}", psm);
+    } else {
+      log::error("PSM is already allocated: 0x{:04x}", psm);
+      return 0;
     }
   }
 
   /* Check if this is a registration for an outgoing-only connection to */
   /* a dynamic PSM. If so, allocate a "virtual" PSM for the app to use. */
-  if ((psm >= LE_DYNAMIC_PSM_START) && (p_cb_info.pL2CA_ConnectInd_Cb == NULL)) {
+  if ((psm >= LE_DYNAMIC_PSM_START) && (p_cb_info.pL2CA_ConnectInd_Cb == nullptr)) {
     vpsm = L2CA_AllocateLePSM(cfg.lecoc_fixed_psm_slots);
     if (vpsm == 0) {
       log::error("Out of free BLE PSM");
@@ -457,10 +453,10 @@ uint16_t L2CA_RegisterLECoc(uint16_t psm, const tL2CAP_APPL_INFO& p_cb_info, uin
 
   /* If registration block already there, just overwrite it */
   p_rcb = l2cu_find_ble_rcb_by_psm(vpsm);
-  if (p_rcb == NULL) {
+  if (p_rcb == nullptr) {
     log::debug("Allocate rcp for Virtual PSM: 0x{:04x}", vpsm);
     p_rcb = l2cu_allocate_ble_rcb(vpsm);
-    if (p_rcb == NULL) {
+    if (p_rcb == nullptr) {
       log::warn("No BLE RCB available, PSM: 0x{:04x}  vPSM: 0x{:04x}", psm, vpsm);
       return 0;
     }
@@ -488,7 +484,7 @@ void L2CA_DeregisterLECoc(uint16_t psm) {
   log::verbose("called for PSM: 0x{:04x}", psm);
 
   tL2C_RCB* p_rcb = l2cu_find_ble_rcb_by_psm(psm);
-  if (p_rcb == NULL) {
+  if (p_rcb == nullptr) {
     log::warn("PSM: 0x{:04x} not found for deregistration", psm);
     return;
   }
@@ -500,7 +496,7 @@ void L2CA_DeregisterLECoc(uint16_t psm) {
     }
 
     tL2C_CCB* p_ccb = p_lcb->ccb_queue.p_first_ccb;
-    if ((p_ccb == NULL) || (p_lcb->link_state == LST_DISCONNECTING)) {
+    if ((p_ccb == nullptr) || (p_lcb->link_state == LST_DISCONNECTING)) {
       continue;
     }
 
@@ -510,7 +506,7 @@ void L2CA_DeregisterLECoc(uint16_t psm) {
     }
 
     if (p_ccb->p_rcb == p_rcb) {
-      l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, NULL);
+      l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, nullptr);
     }
   }
 
@@ -548,14 +544,14 @@ uint16_t L2CA_ConnectLECocReq(uint16_t psm, const RawAddress& p_bd_addr, tL2CAP_
 
   /* Fail if the PSM is not registered */
   tL2C_RCB* p_rcb = l2cu_find_ble_rcb_by_psm(psm);
-  if (p_rcb == NULL) {
+  if (p_rcb == nullptr) {
     log::warn("No BLE RCB, PSM: 0x{:04x}", psm);
     return 0;
   }
 
   /* First, see if we already have a le link to the remote */
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(p_bd_addr, BT_TRANSPORT_LE);
-  if (p_lcb == nullptr && com_android_bluetooth_flags_add_address_mapping_for_lecoc()) {
+  if (p_lcb == nullptr) {
     RawAddress le_addr = p_bd_addr;
     // Try "pseudo" address
     tBLE_ADDR_TYPE le_addr_type = BLE_ADDR_PUBLIC;
@@ -564,26 +560,17 @@ uint16_t L2CA_ConnectLECocReq(uint16_t psm, const RawAddress& p_bd_addr, tL2CAP_
       p_lcb = l2cu_find_lcb_by_bd_addr(le_addr, BT_TRANSPORT_LE);
     }
   }
-  if (p_lcb == NULL) {
-    // Try "pseudo" address
-    tBLE_ADDR_TYPE le_addr_type = BLE_ADDR_PUBLIC;
-    RawAddress le_addr = p_bd_addr;
-    if (maybe_resolve_address(&le_addr, &le_addr_type)) {
-      log::warn("Check LE random address: {}", le_addr);
-      p_lcb = l2cu_find_lcb_by_bd_addr(le_addr, BT_TRANSPORT_LE);
+  if (p_lcb == nullptr) {
+    /* No link. Get an LCB and start link establishment */
+    p_lcb = l2cu_allocate_lcb(p_bd_addr, false, BT_TRANSPORT_LE);
+    if (p_lcb == nullptr) {
+      log::error("allocate_lcb failed");
+      return 0;
     }
-    if (p_lcb == NULL) {
-      /* No link. Get an LCB and start link establishment */
-      p_lcb = l2cu_allocate_lcb(p_bd_addr, false, BT_TRANSPORT_LE);
-      if (p_lcb == NULL) {
-        log::error("allocate_lcb failed");
-        return 0;
-      }
-      if (!l2cu_create_conn_le(p_lcb)) {
-        log::warn("conn not started for PSM: 0x{:04x}  p_lcb: 0x{}", psm, std::format_ptr(p_lcb));
-        l2cu_release_lcb(p_lcb);
-        return 0;
-      }
+    if (!l2cu_create_conn_le(p_lcb)) {
+      log::warn("conn not started for PSM: 0x{:04x}  p_lcb: 0x{}", psm, std::format_ptr(p_lcb));
+      l2cu_release_lcb(p_lcb);
+      return 0;
     }
     // ACL connection is triggered, mark it as pending LE ACL connection
     log::verbose("triggered_le_acl_conn count incremented: {}", p_lcb->triggered_le_acl_conn);
@@ -592,7 +579,7 @@ uint16_t L2CA_ConnectLECocReq(uint16_t psm, const RawAddress& p_bd_addr, tL2CAP_
 
   /* Allocate a channel control block */
   tL2C_CCB* p_ccb = l2cu_allocate_ccb(p_lcb, 0);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::warn("no CCB, PSM: 0x{:04x}", psm);
     return 0;
   }
@@ -655,14 +642,43 @@ uint16_t L2CA_ConnectLECocReq(uint16_t psm, const RawAddress& p_bd_addr, tL2CAP_
 bool L2CA_GetPeerLECocConfig(uint16_t lcid, tL2CAP_LE_CFG_INFO* peer_cfg) {
   log::verbose("CID: 0x{:04x}", lcid);
 
-  tL2C_CCB* p_ccb = l2cu_find_ccb_by_cid(NULL, lcid);
-  if (p_ccb == NULL) {
+  tL2C_CCB* p_ccb = l2cu_find_ccb_by_cid(nullptr, lcid);
+  if (p_ccb == nullptr) {
     log::error("No CCB for CID:0x{:04x}", lcid);
     return false;
   }
 
-  if (peer_cfg != NULL) {
-    memcpy(peer_cfg, &p_ccb->peer_conn_cfg, sizeof(tL2CAP_LE_CFG_INFO));
+  if (peer_cfg != nullptr) {
+    *peer_cfg = p_ccb->peer_conn_cfg;
+  }
+
+  return true;
+}
+
+/*******************************************************************************
+ *
+ *  Function         L2CA_GetLocalLECocConfig
+ *
+ *  Description      Get local configuration for LE Connection Oriented
+ *                   Channel.
+ *
+ *  Parameters:      local channel id
+ *                   Pointer to local configuration storage area
+ *
+ *  Return value:    true if CCB is found for the given CID
+ *
+ *******************************************************************************/
+bool L2CA_GetLocalLECocConfig(uint16_t lcid, tL2CAP_LE_CFG_INFO* local_cfg) {
+  log::verbose("CID: 0x{:04x}", lcid);
+
+  tL2C_CCB* p_ccb = l2cu_find_ccb_by_cid(nullptr, lcid);
+  if (p_ccb == nullptr) {
+    log::error("No CCB for CID:0x{:04x}", lcid);
+    return false;
+  }
+
+  if (local_cfg != nullptr) {
+    *local_cfg = p_ccb->local_conn_cfg;
   }
 
   return true;
@@ -681,14 +697,14 @@ bool L2CA_GetPeerLECocConfig(uint16_t lcid, tL2CAP_LE_CFG_INFO* peer_cfg) {
 uint16_t L2CA_GetPeerLECocCredit(const RawAddress& bd_addr, uint16_t lcid) {
   /* First, find the link control block */
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(bd_addr, BT_TRANSPORT_LE);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     /* No link. Get an LCB and start link establishment */
     log::warn("no LCB");
     return L2CAP_LE_CREDIT_MAX;
   }
 
   tL2C_CCB* p_ccb = l2cu_find_ccb_by_cid(p_lcb, lcid);
-  if (p_ccb == NULL) {
+  if (p_ccb == nullptr) {
     log::error("No CCB for CID:0x{:04x}", lcid);
     return L2CAP_LE_CREDIT_MAX;
   }
@@ -719,7 +735,7 @@ bool L2CA_ConnectCreditBasedRsp(const RawAddress& p_bd_addr, uint8_t id,
 
   /* First, find the link control block */
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(p_bd_addr, BT_TRANSPORT_LE);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     /* No link. Get an LCB and start link establishment */
     log::warn("no LCB");
     return false;
@@ -736,7 +752,7 @@ bool L2CA_ConnectCreditBasedRsp(const RawAddress& p_bd_addr, uint8_t id,
 
   for (uint16_t cid : accepted_lcids) {
     tL2C_CCB* temp_p_ccb = l2cu_find_ccb_by_cid(p_lcb, cid);
-    if (temp_p_ccb == NULL) {
+    if (temp_p_ccb == nullptr) {
       log::warn("no CCB");
       return false;
     }
@@ -805,14 +821,14 @@ std::vector<uint16_t> L2CA_ConnectCreditBasedReq(uint16_t psm, const RawAddress&
 
   /* Fail if the PSM is not registered */
   tL2C_RCB* p_rcb = l2cu_find_ble_rcb_by_psm(psm);
-  if (p_rcb == NULL) {
+  if (p_rcb == nullptr) {
     log::warn("No BLE RCB, PSM: 0x{:04x}", psm);
     return allocated_cids;
   }
 
   /* First, see if we already have a le link to the remote */
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(p_bd_addr, BT_TRANSPORT_LE);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     log::warn("No link available");
     return allocated_cids;
   }
@@ -840,7 +856,7 @@ std::vector<uint16_t> L2CA_ConnectCreditBasedReq(uint16_t psm, const RawAddress&
   for (int i = 0; i < p_cfg->number_of_channels; i++) {
     /* Allocate a channel control block */
     tL2C_CCB* p_ccb = l2cu_allocate_ccb(p_lcb, 0, psm == BT_PSM_EATT /* is_eatt */);
-    if (p_ccb == NULL) {
+    if (p_ccb == nullptr) {
       if (i == 0) {
         log::warn("no CCB, PSM: 0x{:04x}", psm);
         return allocated_cids;
@@ -873,7 +889,7 @@ std::vector<uint16_t> L2CA_ConnectCreditBasedReq(uint16_t psm, const RawAddress&
   }
 
   p_lcb->pending_ecoc_conn_cnt = (uint16_t)(allocated_cids.size());
-  l2c_csm_execute(p_ccb_primary, L2CEVT_L2CA_CREDIT_BASED_CONNECT_REQ, NULL);
+  l2c_csm_execute(p_ccb_primary, L2CEVT_L2CA_CREDIT_BASED_CONNECT_REQ, nullptr);
 
   log::verbose("(psm: 0x{:04x}) returned CID: 0x{:04x}", psm, p_ccb_primary->local_cid);
 
@@ -895,25 +911,26 @@ std::vector<uint16_t> L2CA_ConnectCreditBasedReq(uint16_t psm, const RawAddress&
 
 bool L2CA_ReconfigCreditBasedConnsReq(const RawAddress& /* bda */, std::vector<uint16_t>& lcids,
                                       tL2CAP_LE_CFG_INFO* p_cfg) {
-  tL2C_CCB* p_ccb;
+  tL2C_CCB* p_ccb = nullptr;
 
   log::verbose("L2CA_ReconfigCreditBasedConnsReq()");
 
   if (lcids.empty()) {
-    log::warn("L2CAP - no lcids given to");
+    log::warn("L2CAP - empty lcids");
     return false;
   }
 
   for (uint16_t cid : lcids) {
-    p_ccb = l2cu_find_ccb_by_cid(NULL, cid);
+    p_ccb = l2cu_find_ccb_by_cid(nullptr, cid);
 
     if (!p_ccb) {
       log::warn("L2CAP - no CCB for L2CA_cfg_req, CID: {}", cid);
       return false;
     }
 
-    if ((p_ccb->local_conn_cfg.mtu > p_cfg->mtu) || (p_ccb->local_conn_cfg.mps > p_cfg->mps)) {
-      log::warn("L2CAP - MPS or MTU reduction, CID: {}", cid);
+    if ((p_ccb->local_conn_cfg.mtu > p_cfg->mtu) ||
+        ((p_ccb->local_conn_cfg.mps > p_cfg->mps) && (lcids.size() > 1))) {
+      log::warn("L2CAP - MTU reduction or multi-channel MPS reduction, CID: {}", cid);
       return false;
     }
   }
@@ -926,12 +943,17 @@ bool L2CA_ReconfigCreditBasedConnsReq(const RawAddress& /* bda */, std::vector<u
   /* Mark all the p_ccbs which going to be reconfigured */
   for (uint16_t cid : lcids) {
     log::verbose("cid: {}", cid);
-    p_ccb = l2cu_find_ccb_by_cid(NULL, cid);
+    p_ccb = l2cu_find_ccb_by_cid(nullptr, cid);
     if (!p_ccb) {
       log::error("Missing cid? {}", int(cid));
       return false;
     }
     p_ccb->reconfig_started = true;
+  }
+
+  if (!p_ccb) {
+    log::error("p_ccb is null");
+    return false;
   }
 
   tL2C_LCB* p_lcb = p_ccb->p_lcb;
@@ -966,15 +988,15 @@ bool L2CA_DisconnectReq(uint16_t cid) {
   tL2C_CCB* p_ccb;
 
   /* Find the channel control block. We don't know the link it is on. */
-  p_ccb = l2cu_find_ccb_by_cid(NULL, cid);
-  if (p_ccb == NULL) {
+  p_ccb = l2cu_find_ccb_by_cid(nullptr, cid);
+  if (p_ccb == nullptr) {
     log::warn("L2CAP - no CCB for L2CA_disc_req, CID: {}", cid);
     return false;
   }
 
   log::debug("L2CAP Local disconnect request CID: 0x{:04x}", cid);
 
-  l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, NULL);
+  l2c_csm_execute(p_ccb, L2CEVT_L2CA_DISCONNECT_REQ, nullptr);
 
   return true;
 }
@@ -1137,8 +1159,8 @@ bool L2CA_SetTxPriority(uint16_t cid, tL2CAP_CHNL_PRIORITY priority) {
   log::verbose("L2CA_SetTxPriority()  CID: 0x{:04x}, priority:{}", cid, priority);
 
   /* Find the channel control block. We don't know the link it is on. */
-  p_ccb = l2cu_find_ccb_by_cid(NULL, cid);
-  if (p_ccb == NULL) {
+  p_ccb = l2cu_find_ccb_by_cid(nullptr, cid);
+  if (p_ccb == nullptr) {
     log::warn("L2CAP - no CCB for L2CA_SetTxPriority, CID: {}", cid);
     return false;
   }
@@ -1165,7 +1187,7 @@ bool L2CA_SetTxPriority(uint16_t cid, tL2CAP_CHNL_PRIORITY priority) {
 bool L2CA_GetPeerFeatures(const RawAddress& bd_addr, uint32_t* p_ext_feat, uint8_t* p_chnl_mask) {
   /* We must already have a link to the remote */
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(bd_addr, BT_TRANSPORT_BR_EDR);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     log::warn("No BDA: {}", bd_addr);
     return false;
   }
@@ -1243,7 +1265,7 @@ bool L2CA_ConnectFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
 
   // Check CID is valid and registered
   if ((fixed_cid < L2CAP_FIRST_FIXED_CHNL) || (fixed_cid > L2CAP_LAST_FIXED_CHNL) ||
-      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == NULL)) {
+      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == nullptr)) {
     log::error("Invalid fixed_cid:0x{:04x}", fixed_cid);
     return false;
   }
@@ -1262,7 +1284,7 @@ bool L2CA_ConnectFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
 
   // If we already have a link to the remote, check if it supports that CID
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, transport);
-  if (p_lcb != NULL) {
+  if (p_lcb != nullptr) {
     // Fixed channels are mandatory on LE transports so ignore the received
     // channel mask and use the locally cached LE channel mask.
 
@@ -1304,7 +1326,7 @@ bool L2CA_ConnectFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
 
   // No link. Get an LCB and start link establishment
   p_lcb = l2cu_allocate_lcb(rem_bda, false, transport);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     log::warn("Unable to allocate link resource for connection fixed_cid:0x{:04x}", fixed_cid);
     return false;
   }
@@ -1352,7 +1374,7 @@ tL2CAP_DW_RESULT L2CA_SendFixedChnlData(uint16_t fixed_cid, const RawAddress& re
   }
 
   if ((fixed_cid < L2CAP_FIRST_FIXED_CHNL) || (fixed_cid > L2CAP_LAST_FIXED_CHNL) ||
-      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == NULL)) {
+      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == nullptr)) {
     log::warn("No service registered or invalid CID: 0x{:04x}", fixed_cid);
     osi_free(p_buf);
     return tL2CAP_DW_RESULT::FAILED;
@@ -1365,7 +1387,7 @@ tL2CAP_DW_RESULT L2CA_SendFixedChnlData(uint16_t fixed_cid, const RawAddress& re
   }
 
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, transport);
-  if (p_lcb == NULL || p_lcb->link_state == LST_DISCONNECTING) {
+  if (p_lcb == nullptr || p_lcb->link_state == LST_DISCONNECTING) {
     /* if link is disconnecting, also report data sending failure */
     log::warn("Link is disconnecting or does not exist CID: 0x{:04x}", fixed_cid);
     osi_free(p_buf);
@@ -1414,7 +1436,7 @@ tL2CAP_DW_RESULT L2CA_SendFixedChnlData(uint16_t fixed_cid, const RawAddress& re
   log::debug("Enqueued data for CID: 0x{:04x} len:{}", fixed_cid, p_buf->len);
   l2c_enqueue_peer_data(p_ccb, p_buf);
 
-  l2c_link_check_send_pkts(p_lcb, 0, NULL);
+  l2c_link_check_send_pkts(p_lcb, 0, nullptr);
 
   // If there is no dynamic CCB on the link, restart the idle timer each time
   // something is sent
@@ -1447,7 +1469,7 @@ bool L2CA_RemoveFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
 
   /* Check CID is valid and registered */
   if ((fixed_cid < L2CAP_FIRST_FIXED_CHNL) || (fixed_cid > L2CAP_LAST_FIXED_CHNL) ||
-      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == NULL)) {
+      (l2cb.fixed_reg[fixed_cid - L2CAP_FIRST_FIXED_CHNL].pL2CA_FixedData_Cb == nullptr)) {
     log::error("L2CA_RemoveFixedChnl()  Invalid CID: 0x{:04x}", fixed_cid);
     return false;
   }
@@ -1459,7 +1481,7 @@ bool L2CA_RemoveFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
   /* Is a fixed channel connected to the remote BDA ?*/
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, transport);
 
-  if (((p_lcb) == NULL) || (!p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL])) {
+  if (((p_lcb) == nullptr) || (!p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL])) {
     log::warn("BDA: {} CID: 0x{:04x} not connected", rem_bda, fixed_cid);
     return false;
   }
@@ -1480,7 +1502,7 @@ bool L2CA_RemoveFixedChnl(uint16_t fixed_cid, const RawAddress& rem_bda) {
 
   log::verbose("BDA: {} CID: 0x{:04x}", rem_bda, fixed_cid);
 
-  p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL] = NULL;
+  p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL] = nullptr;
   p_lcb->SetDisconnectReason(HCI_ERR_CONN_CAUSE_LOCAL_HOST);
 
   // Retain the link for a few more seconds after SMP pairing is done, since
@@ -1547,12 +1569,17 @@ bool L2CA_SetLeGattTimeout(const RawAddress& rem_bda, uint16_t idle_tout) {
 
   /* Is a fixed channel connected to the remote BDA ?*/
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, BT_TRANSPORT_LE);
-  if (((p_lcb) == NULL) || (!p_lcb->p_fixed_ccbs[kAttCid - L2CAP_FIRST_FIXED_CHNL])) {
+  if (((p_lcb) == nullptr) || (!p_lcb->p_fixed_ccbs[kAttCid - L2CAP_FIRST_FIXED_CHNL])) {
     log::warn("BDA: {} CID: 0x{:04x} not connected", rem_bda, kAttCid);
     return false;
   }
 
   p_lcb->p_fixed_ccbs[kAttCid - L2CAP_FIRST_FIXED_CHNL]->fixed_chnl_idle_tout = idle_tout;
+  if (com_android_bluetooth_flags_le_acl_idle_timeout_fix()) {
+    if (p_lcb->IsLinkRoleCentral()) {
+      p_lcb->with_active_local_clients = true;
+    }
+  }
 
   if (p_lcb->in_use && p_lcb->link_state == LST_CONNECTED &&
       (!p_lcb->ccb_queue.p_first_ccb ||
@@ -1576,7 +1603,7 @@ bool L2CA_SetLeGattTimeout(const RawAddress& rem_bda, uint16_t idle_tout) {
 
 bool L2CA_MarkLeLinkAsActive(const RawAddress& rem_bda) {
   tL2C_LCB* p_lcb = l2cu_find_lcb_by_bd_addr(rem_bda, BT_TRANSPORT_LE);
-  if (p_lcb == NULL) {
+  if (p_lcb == nullptr) {
     return false;
   }
   log::info("setting link to {} as active", rem_bda);
@@ -1620,8 +1647,8 @@ bool L2CA_SetChnlFlushability(uint16_t cid, bool is_flushable) {
   tL2C_CCB* p_ccb;
 
   /* Find the channel control block. We don't know the link it is on. */
-  p_ccb = l2cu_find_ccb_by_cid(NULL, cid);
-  if (p_ccb == NULL) {
+  p_ccb = l2cu_find_ccb_by_cid(nullptr, cid);
+  if (p_ccb == nullptr) {
     log::warn("L2CAP - no CCB for L2CA_SetChnlFlushability, CID: {}", cid);
     return false;
   }
@@ -1651,20 +1678,18 @@ uint16_t L2CA_FlushChannel(uint16_t lcid, uint16_t num_to_flush) {
   tL2C_CCB* p_ccb;
   uint16_t num_left = 0, num_flushed1 = 0, num_flushed2 = 0;
 
-  p_ccb = l2cu_find_ccb_by_cid(NULL, lcid);
+  p_ccb = l2cu_find_ccb_by_cid(nullptr, lcid);
 
-  if (!p_ccb || (p_ccb->p_lcb == NULL)) {
+  if (!p_ccb || (p_ccb->p_lcb == nullptr)) {
     log::warn("L2CA_FlushChannel()  abnormally returning 0  CID: 0x{:04x}", lcid);
     return 0;
   }
   tL2C_LCB* p_lcb = p_ccb->p_lcb;
 
   if (num_to_flush != L2CAP_FLUSH_CHANS_GET) {
-    log::verbose(
-            "L2CA_FlushChannel (FLUSH)  CID: 0x{:04x}  NumToFlush: {}  QC: {}  "
-            "pFirst: 0x{}",
-            lcid, num_to_flush, fixed_queue_length(p_ccb->xmit_hold_q),
-            std::format_ptr(fixed_queue_try_peek_first(p_ccb->xmit_hold_q)));
+    log::verbose("L2CA_FlushChannel (FLUSH)  CID: 0x{:04x}  NumToFlush: {}  QC: {}  pFirst: 0x{}",
+                 lcid, num_to_flush, fixed_queue_length(p_ccb->xmit_hold_q),
+                 std::format_ptr(fixed_queue_try_peek_first(p_ccb->xmit_hold_q)));
   } else {
     log::verbose("L2CA_FlushChannel (QUERY)  CID: 0x{:04x}", lcid);
   }
@@ -1781,7 +1806,7 @@ void L2CA_SetMediaStreamChannel(uint16_t local_media_cid, bool status) {
       return;
     }
 
-    av_media_channels[set_channel].p_ccb = l2cu_find_ccb_by_cid(NULL, local_media_cid);
+    av_media_channels[set_channel].p_ccb = l2cu_find_ccb_by_cid(nullptr, local_media_cid);
 
     if (!av_media_channels[set_channel].p_ccb || !av_media_channels[set_channel].p_ccb->p_lcb) {
       return;
@@ -1854,6 +1879,15 @@ bool L2CA_isMediaChannel(uint16_t handle, uint16_t channel_id, bool is_local_cid
   }
 
   return ret;
+}
+
+void l2c_release_media_channel_ccb(tL2C_CCB* p_ccb) {
+  for (int i = 0; i < MAX_ACTIVE_AVDT_CONN; i++) {
+    if (av_media_channels[i].is_active && av_media_channels[i].p_ccb == p_ccb) {
+      av_media_channels[i].p_ccb = nullptr;
+      av_media_channels[i].is_active = false;
+    }
+  }
 }
 
 /*******************************************************************************

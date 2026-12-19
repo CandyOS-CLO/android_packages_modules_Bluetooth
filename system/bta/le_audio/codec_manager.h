@@ -133,6 +133,7 @@ public:
           const std::vector<bluetooth::le_audio::btle_audio_codec_config_t>& offloading_preference);
   void Stop(void);
   virtual types::CodecLocation GetCodecLocation(void) const;
+  virtual types::CodecLocation GetBroadcastSinkCodecLocation(void) const;
   virtual std::optional<ProviderInfo> GetCodecConfigProviderInfo(void) const;
   virtual bool IsDualBiDirSwbSupported(void) const;
   virtual bool IsAptxAdaptiveLeSupported(void) const;
@@ -151,25 +152,28 @@ public:
   virtual void UpdateActiveAudioConfig(
           const types::BidirectionalPair<stream_parameters>& stream_params,
           types::LeAudioCodecId id,
-          std::function<void(const stream_config& config, uint8_t direction)> update_receiver,
+          const std::function<void(const stream_config& config, uint8_t direction)>&
+                  update_receiver,
           uint8_t directions_to_update = (bluetooth::le_audio::types::kLeAudioDirectionSink |
                                           bluetooth::le_audio::types::kLeAudioDirectionSource),
-          bool force_update = false);
+          bool force_update = false,
+          uint16_t update_packet_sequence_number = kUpdatePacketSequenceNumberUninitialized,
+          std::optional<types::BidirectionalPair<uint16_t>> updated_sdu = std::nullopt);
   virtual std::unique_ptr<::bluetooth::le_audio::types::AudioSetConfiguration> GetCodecConfig(
           const UnicastConfigurationRequirements& requirements,
-          UnicastConfigurationProvider provider);
+          const UnicastConfigurationProvider& provider);
   virtual void UpdateSelectedCodecConfig(
           const ::bluetooth::le_audio::types::AudioSetConfiguration& config) const;
   virtual bool CheckCodecConfigIsBiDirSwb(
           const ::bluetooth::le_audio::types::AudioSetConfiguration& config) const;
   virtual bool CheckCodecConfigIsDualBiDirSwb(
           const ::bluetooth::le_audio::types::AudioSetConfiguration& config) const;
-  virtual std::unique_ptr<broadcaster::BroadcastConfiguration> GetBroadcastConfig(
+  virtual std::unique_ptr<broadcaster::BroadcastConfiguration> GetBroadcastSourceConfig(
           const BroadcastConfigurationRequirements& requirements) const;
 
   virtual void UpdateBroadcastConnHandle(
           const std::vector<uint16_t>& conn_handle,
-          std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>
+          const std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>&
                   update_receiver);
   virtual std::vector<bluetooth::le_audio::btle_audio_codec_config_t>
   GetLocalAudioOutputCodecCapa();
@@ -179,7 +183,7 @@ public:
 
   std::vector<bluetooth::le_audio::btle_audio_codec_config_t> GetOffloadingPreference() const;
   virtual void ConfigureDataPath(hci_data_direction_t direction, uint8_t dataPathId,
-                                 std::vector<uint8_t> dataPathConfig) const;
+                                 const std::vector<uint8_t>& dataPathConfig) const;
 
 private:
   CodecManager();

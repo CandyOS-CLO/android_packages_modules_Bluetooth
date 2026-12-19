@@ -19,17 +19,15 @@ package com.android.bluetooth.tbs;
 
 import static android.bluetooth.BluetoothProfile.CONNECTION_POLICY_FORBIDDEN;
 
-import static java.util.Objects.requireNonNull;
-
+import com.android.bluetooth.Util;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothLeCall;
 import android.bluetooth.BluetoothProfile;
 import android.sysprop.BluetoothProperties;
+import android.sysprop.bluetooth.Core;
 import android.util.Log;
 
-import com.android.bluetooth.Utils;
 import com.android.bluetooth.btservice.AdapterService;
-import com.android.bluetooth.gatt.GattService;
 import com.android.bluetooth.profile.ProfileService;
 
 import java.util.HashMap;
@@ -57,18 +55,11 @@ public class TbsService extends ProfileService {
         void onJoinCalls(int requestId, List<UUID> uuids);
     }
 
-    private final GattService unusedGattService;
     private final Map<BluetoothDevice, Integer> mDeviceAuthorizations = new HashMap<>();
     private final TbsGeneric mTbsGeneric;
 
     public TbsService(AdapterService adapterService) {
-        this(adapterService, null);
-    }
-
-    public TbsService(AdapterService adapterService, GattService gattService) {
         super(BluetoothProfile.LE_CALL_CONTROL, adapterService);
-        unusedGattService = requireNonNull(gattService);
-
         mTbsGeneric = new TbsGeneric(adapterService, new TbsGatt(adapterService, this));
     }
 
@@ -83,7 +74,7 @@ public class TbsService extends ProfileService {
 
     @Override
     public void cleanup() {
-        Log.i(TAG, "cleanup()");
+        Log.v(TAG, "cleanup()");
 
         mTbsGeneric.cleanup();
         mDeviceAuthorizations.clear();
@@ -98,8 +89,8 @@ public class TbsService extends ProfileService {
         return mTbsGeneric;
     }
     public void onDeviceUnauthorized(BluetoothDevice device) {
-        if (Utils.isPtsTestMode()) {
-            Log.d(TAG, "PTS test: setDeviceAuthorized");
+        if (Core.IsPtsModeEnabled()) {
+            Log.v(TAG, "PTS test: setDeviceAuthorized");
             setDeviceAuthorized(device, true);
             return;
         }
@@ -149,21 +140,21 @@ public class TbsService extends ProfileService {
         int authorization =
                 mDeviceAuthorizations.getOrDefault(
                         device,
-                        Utils.isPtsTestMode()
+                        Core.IsPtsModeEnabled()
                                 ? BluetoothDevice.ACCESS_ALLOWED
                                 : BluetoothDevice.ACCESS_UNKNOWN);
         if (authorization != BluetoothDevice.ACCESS_UNKNOWN) {
             return authorization;
         }
 
-        final var leAudio = getAdapterService().getLeAudioService();
+        final var leAudio = getAdapterService().getProfileManager().getLeAudio();
         if (leAudio.isEmpty()) {
             Log.e(TAG, "TBS access not permitted. LeAudioService not available");
             return BluetoothDevice.ACCESS_UNKNOWN;
         }
 
         if (leAudio.get().getConnectionPolicy(device) > CONNECTION_POLICY_FORBIDDEN) {
-            Log.d(TAG, "TBS authorization allowed based on supported LeAudio service");
+            Log.v(TAG, "TBS authorization allowed based on supported LeAudio service");
             setDeviceAuthorized(device, true);
             return BluetoothDevice.ACCESS_ALLOWED;
         }
@@ -258,7 +249,7 @@ public class TbsService extends ProfileService {
 
     public void callStateChanged(int ccid, UUID callId, int state) {
         Log.d(TAG, "callStateChanged: ccid=" + ccid + " callId=" + callId + " state=" + state);
-        if (Utils.isTmapPtsTestMode()) {
+        if (Util.isTmapPtsTestMode()) {
           if (state == BluetoothLeCall.STATE_ACTIVE) {
            Log.d(TAG, "CP: sending Dummy incoming call state");
            mTbsGeneric.callStateChanged(ccid, callId, BluetoothLeCall.STATE_INCOMING);

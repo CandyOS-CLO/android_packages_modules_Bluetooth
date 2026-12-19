@@ -27,8 +27,11 @@
 
 #include <bluetooth/log.h>
 #include <bluetooth/metrics/bluetooth_event.h>
+#include <bluetooth/storage/btif_config.h>
+#include <bluetooth/storage/config_keys.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
-#include <cstdint>
+#include <com_android_bluetooth_flags.h>
 #include <string.h>
 
 #include <cstdint>
@@ -36,21 +39,17 @@
 #include "avdt_defs.h"
 #include "avdt_int.h"
 #include "bta/include/bta_av_api.h"
-#include "btif/include/btif_av_co.h"
-#include "btif/include/btif_storage.h"
-#include "gd/storage/config_keys.h"
-#define BTIF_STORAGE_KEY_FOR_SUPPORTED_CODECS "PeerSupportedCodecs"
 #include "device/include/interop.h"
 #include "internal_include/bt_target.h"
 #include "osi/include/alarm.h"
 #include "osi/include/allocator.h"
 #include "osi/include/fixed_queue.h"
-#include "osi/include/properties.h"
 #include "stack/include/a2dp_aac_constants.h"
+#include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_constants.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/avdtc_api.h"
 #include "stack/include/bt_hdr.h"
-#include "btif/include/btif_config.h"
 
 using namespace bluetooth;
 
@@ -79,7 +78,7 @@ static void avdt_ccb_clear_ccb(AvdtpCcb* p_ccb) {
   osi_free_and_reset((void**)&p_ccb->p_rx_msg);
 
   /* clear out response queue */
-  while ((p_buf = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->rsp_q)) != NULL) {
+  while ((p_buf = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->rsp_q)) != nullptr) {
     osi_free(p_buf);
   }
 }
@@ -96,7 +95,7 @@ static void avdt_ccb_clear_ccb(AvdtpCcb* p_ccb) {
  *
  ******************************************************************************/
 void avdt_ccb_chan_open(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
-  avdt_ad_open_req(AVDT_CHAN_SIG, p_ccb, NULL, tAVDT_ROLE::AVDT_INT);
+  avdt_ad_open_req(AVDT_CHAN_SIG, p_ccb, nullptr, tAVDT_ROLE::AVDT_INT);
 }
 
 /*******************************************************************************
@@ -112,7 +111,7 @@ void avdt_ccb_chan_open(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
  ******************************************************************************/
 void avdt_ccb_chan_close(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   /* close the transport channel used by this CCB */
-  avdt_ad_close_req(AVDT_CHAN_SIG, p_ccb, NULL);
+  avdt_ad_close_req(AVDT_CHAN_SIG, p_ccb, nullptr);
 }
 
 /*******************************************************************************
@@ -147,7 +146,6 @@ void avdt_ccb_chk_close(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
 }
 
 static bool avdt_ccb_check_peer_eligible_for_aac_codec(const AvdtpCcb* p_peer) {
-  char remote_name[248] = "";
   bool aac_support = false;
   log::verbose(" ");
   if (interop_match_addr(INTEROP_ENABLE_AAC_CODEC, p_peer->peer_addr)) {
@@ -176,14 +174,14 @@ void avdt_ccb_hdl_discover_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   tAVDT_SEP_INFO sep_info[AVDT_NUM_SEPS];
   AvdtpScb* p_scb = &(p_ccb->scb[0]);
   bool codecs_cached = false;
-  char value[PROPERTY_VALUE_MAX];
-  log::verbose("p_ccb index={}", avdt_ccb_to_idx(p_ccb));
+  char value[92];
+  bool optional_codecs_enabled = bta_av_optional_codecs_enabled(p_ccb->peer_addr);
 
   p_data->msg.discover_rsp.p_sep_info = sep_info;
   p_data->msg.discover_rsp.num_seps = 0;
   if (p_ccb != NULL) {
     std::string bdstr = p_ccb->peer_addr.ToString();
-    int size = sizeof(value);
+    size_t size = sizeof(value);
     if (btif_config_get_str(bdstr, BTIF_STORAGE_KEY_FOR_SUPPORTED_CODECS, value, &size)) {
       log::verbose("cached remote supported codec -> {}", value);
       codecs_cached = true;
@@ -192,17 +190,24 @@ void avdt_ccb_hdl_discover_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   /* for all allocated scbs */
   for (int i = 0; i < AVDT_NUM_SEPS; i++, p_scb++) {
     if (p_scb->allocated) {
+      if (com_android_bluetooth_flags_a2dp_store_optional_codecs_disabled_devices_in_native()) {
+        if (!optional_codecs_enabled &&
+            bluetooth::a2dp::ParseCodecId(p_scb->stream_config.cfg.codec_info) !=
+                    bluetooth::a2dp::CodecId::SBC) {
+          continue;
+        }
+      }
       /* copy sep info */
 
       const char* codec_name;
       codec_name = A2DP_CodecName(p_scb->stream_config.cfg.codec_info);
 
-      log::verbose("codec name %s", codec_name);
+      log::verbose("codec name {}", codec_name);
       if (codecs_cached){
         bool codec_support = false;
         char *tok = NULL;
         char *tmp_token = NULL;
-        int size = sizeof(value);
+        size_t size = sizeof(value);
         std::string bdstr = p_ccb->peer_addr.ToString();
         btif_config_get_str(bdstr, BTIF_STORAGE_KEY_FOR_SUPPORTED_CODECS, value, &size);
         log::verbose("print remote supported codec -> {}", value);
@@ -227,10 +232,10 @@ void avdt_ccb_hdl_discover_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
 
     if (p_scb->stream_config.cfg.codec_info[AVDT_CODEC_TYPE_INDEX] == A2DP_MEDIA_CT_AAC) {
          bool vbr_bl = false;
-         char vbr_value[6];
-         int size = sizeof(vbr_value);
-         bool vbr_supp = osi_property_get_bool("persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled",
-                      true);
+         char vbr_value[6] = {};
+         size_t size = sizeof(vbr_value);
+         bool vbr_supp = bluetooth::os::GetSystemPropertyBool(
+                 "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled", true);
          log::verbose("AAC VBR prop value is {}", vbr_supp);
          std::string bdstr = p_ccb->peer_addr.ToString();
          btif_config_get_str(bdstr, BTIF_STORAGE_KEY_FOR_AAC_VBR, vbr_value, &size);
@@ -298,6 +303,9 @@ void avdt_ccb_hdl_discover_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     }
   }
 
+  log::debug("p_ccb index={}, optional_codecs_enabled={}, num_seps={}", avdt_ccb_to_idx(p_ccb),
+             optional_codecs_enabled, p_data->msg.discover_rsp.num_seps);
+
   /* send response */
   avdt_ccb_event(p_ccb, AVDT_CCB_API_DISCOVER_RSP_EVT, p_data);
 }
@@ -349,8 +357,8 @@ void avdt_ccb_hdl_getcap_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
 
   if (p_scb->stream_config.cfg.codec_info[AVDT_CODEC_TYPE_INDEX] == A2DP_MEDIA_CT_AAC) {
     bool vbr_bl = false;
-    bool vbr_supp =
-            osi_property_get_bool("persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled", true);
+    bool vbr_supp = bluetooth::os::GetSystemPropertyBool(
+            "persist.vendor.qcom.bluetooth.aac_vbr_ctl.enabled", true);
     log::verbose("AAC VBR prop value is {}", vbr_supp);
     if (vbr_supp) {
       if (interop_match_addr(INTEROP_DISABLE_AAC_VBR_CODEC, p_ccb->peer_addr)) {
@@ -360,7 +368,7 @@ void avdt_ccb_hdl_getcap_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     }
     int vbr_remote = 0;
     vbr_remote = p_scb->stream_config.cfg.codec_info[6] & A2DP_AAC_VARIABLE_BIT_RATE_MASK;
-    log::verbose("%s, original vbr {}", vbr_remote);
+    log::verbose("original vbr {}", vbr_remote);
     if (vbr_bl) {
       if (vbr_remote == A2DP_AAC_VARIABLE_BIT_RATE_ENABLED) {
         log::verbose("reset vbr to disabled ");
@@ -452,7 +460,7 @@ void avdt_ccb_hdl_start_rsp(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   /* little trick here; length of current command equals number of streams */
   for (i = 0; i < p_ccb->p_curr_cmd->len; i++) {
     p_scb = avdt_scb_by_hdl(p[i]);
-    if (p_scb != NULL) {
+    if (p_scb != nullptr) {
       avdt_scb_event(p_scb, event, (tAVDT_SCB_EVT*)&p_data->msg);
     }
   }
@@ -525,7 +533,7 @@ void avdt_ccb_hdl_suspend_rsp(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   /* little trick here; length of current command equals number of streams */
   for (i = 0; i < p_ccb->p_curr_cmd->len; i++) {
     p_scb = avdt_scb_by_hdl(p[i]);
-    if (p_scb != NULL) {
+    if (p_scb != nullptr) {
       avdt_scb_event(p_scb, event, (tAVDT_SCB_EVT*)&p_data->msg);
     }
   }
@@ -558,7 +566,7 @@ void avdt_ccb_snd_discover_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   p_ccb->proc_busy = true;
 
   /* build and queue discover req */
-  avdt_msg_send_cmd(p_ccb, NULL, AVDT_SIG_DISCOVER, NULL);
+  avdt_msg_send_cmd(p_ccb, nullptr, AVDT_SIG_DISCOVER, nullptr);
 }
 
 /*******************************************************************************
@@ -606,7 +614,7 @@ void avdt_ccb_snd_getcap_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     sig_id = AVDT_SIG_GET_ALLCAP;
   }
 
-  avdt_msg_send_cmd(p_ccb, NULL, sig_id, (tAVDT_MSG*)&p_data->getcap.single);
+  avdt_msg_send_cmd(p_ccb, nullptr, sig_id, (tAVDT_MSG*)&p_data->getcap.single);
 }
 
 /*******************************************************************************
@@ -671,7 +679,7 @@ void avdt_ccb_snd_start_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     /* failed; send ourselves a reject for each stream */
     for (i = 0; i < p_data->msg.multi.num_seps; i++) {
       p_scb = avdt_scb_by_hdl(seid_list[i]);
-      if (p_scb != NULL) {
+      if (p_scb != nullptr) {
         log::verbose("AVDT_SCB_MSG_START_REJ_EVT: i={}", i);
         tAVDT_SCB_EVT avdt_scb_evt;
         avdt_scb_evt.msg.hdr = avdt_msg.hdr;
@@ -704,8 +712,8 @@ void avdt_ccb_snd_start_rsp(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   /* send start event to each scb */
   for (i = 0; i < p_data->msg.multi.num_seps; i++) {
     p_scb = avdt_scb_by_hdl(p_data->msg.multi.seid_list[i]);
-    if (p_scb != NULL) {
-      avdt_scb_event(p_scb, AVDT_SCB_MSG_START_CMD_EVT, NULL);
+    if (p_scb != nullptr) {
+      avdt_scb_event(p_scb, AVDT_SCB_MSG_START_CMD_EVT, nullptr);
     }
   }
 }
@@ -747,7 +755,7 @@ void avdt_ccb_snd_suspend_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     /* failed; send ourselves a reject for each stream */
     for (i = 0; i < p_data->msg.multi.num_seps; i++) {
       p_scb = avdt_scb_by_hdl(seid_list[i]);
-      if (p_scb != NULL) {
+      if (p_scb != nullptr) {
         tAVDT_SCB_EVT avdt_scb_evt;
         avdt_scb_evt.msg.hdr = avdt_msg.hdr;
         avdt_scb_event(p_scb, AVDT_SCB_MSG_SUSPEND_REJ_EVT, &avdt_scb_evt);
@@ -779,8 +787,8 @@ void avdt_ccb_snd_suspend_rsp(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   /* send start event to each scb */
   for (i = 0; i < p_data->msg.multi.num_seps; i++) {
     p_scb = avdt_scb_by_hdl(p_data->msg.multi.seid_list[i]);
-    if (p_scb != NULL) {
-      avdt_scb_event(p_scb, AVDT_SCB_MSG_SUSPEND_CMD_EVT, NULL);
+    if (p_scb != nullptr) {
+      avdt_scb_event(p_scb, AVDT_SCB_MSG_SUSPEND_CMD_EVT, nullptr);
     }
   }
 }
@@ -819,12 +827,12 @@ void avdt_ccb_clear_cmds(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
 
     /* set up next message */
     p_ccb->p_curr_cmd = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->cmd_q);
-  } while (p_ccb->p_curr_cmd != NULL);
+  } while (p_ccb->p_curr_cmd != nullptr);
 
   /* send a CC_CLOSE_EVT any active scbs associated with this ccb */
   for (i = 0; i < AVDT_NUM_SEPS; i++, p_scb++) {
     if ((p_scb->allocated) && (p_scb->p_ccb == p_ccb)) {
-      avdt_scb_event(p_scb, AVDT_SCB_CC_CLOSE_EVT, NULL);
+      avdt_scb_event(p_scb, AVDT_SCB_CC_CLOSE_EVT, nullptr);
     }
   }
 }
@@ -846,7 +854,7 @@ void avdt_ccb_cmd_fail(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
   uint8_t evt;
   AvdtpScb* p_scb;
 
-  if (p_ccb->p_curr_cmd != NULL) {
+  if (p_ccb->p_curr_cmd != nullptr) {
     /* set up data */
     msg.hdr.err_code = p_data->err_code;
     msg.hdr.err_param = 0;
@@ -862,7 +870,7 @@ void avdt_ccb_cmd_fail(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     } else {
       /* we get the scb out of the current cmd */
       p_scb = avdt_scb_by_hdl(*((uint8_t*)(p_ccb->p_curr_cmd + 1)));
-      if (p_scb != NULL) {
+      if (p_scb != nullptr) {
         tAVDT_SCB_EVT avdt_scb_evt;
         avdt_scb_evt.msg = msg;
         avdt_scb_event(p_scb, evt, &avdt_scb_evt);
@@ -926,7 +934,7 @@ void avdt_ccb_ret_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
     avdt_ccb_do_disconn(p_ccb, p_data);
   } else {
     /* if command pending and we're not congested and not sending a fragment */
-    if ((!p_ccb->cong) && (p_ccb->p_curr_msg == NULL) && (p_ccb->p_curr_cmd != NULL)) {
+    if ((!p_ccb->cong) && (p_ccb->p_curr_msg == nullptr) && (p_ccb->p_curr_cmd != nullptr)) {
       /* make copy of message in p_curr_cmd and send it */
       BT_HDR* p_msg = (BT_HDR*)osi_malloc(AVDT_CMD_BUF_SIZE);
       memcpy(p_msg, p_ccb->p_curr_cmd,
@@ -959,9 +967,9 @@ void avdt_ccb_snd_cmd(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   /* do we have commands to send?  send next command;  make sure we're clear;
   ** not congested, not sending fragment, not waiting for response
   */
-  if ((!p_ccb->cong) && (p_ccb->p_curr_msg == NULL) && (p_ccb->p_curr_cmd == NULL)) {
+  if ((!p_ccb->cong) && (p_ccb->p_curr_msg == nullptr) && (p_ccb->p_curr_cmd == nullptr)) {
     p_msg = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->cmd_q);
-    if (p_msg != NULL) {
+    if (p_msg != nullptr) {
       /* make a copy of buffer in p_curr_cmd */
       p_ccb->p_curr_cmd = (BT_HDR*)osi_malloc(AVDT_CMD_BUF_SIZE);
       memcpy(p_ccb->p_curr_cmd, p_msg, (sizeof(BT_HDR) + p_msg->offset + p_msg->len));
@@ -986,11 +994,11 @@ void avdt_ccb_snd_msg(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   /* if not congested */
   if (!p_ccb->cong) {
     /* are we sending a fragmented message? continue sending fragment */
-    if (p_ccb->p_curr_msg != NULL) {
-      avdt_msg_send(p_ccb, NULL);
+    if (p_ccb->p_curr_msg != nullptr) {
+      avdt_msg_send(p_ccb, nullptr);
     } else if (!fixed_queue_is_empty(p_ccb->rsp_q)) {
       /* do we have responses to send?  send them */
-      while ((p_msg = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->rsp_q)) != NULL) {
+      while ((p_msg = (BT_HDR*)fixed_queue_try_dequeue(p_ccb->rsp_q)) != nullptr) {
         if (avdt_msg_send(p_ccb, p_msg)) {
           /* break out if congested */
           break;
@@ -999,7 +1007,7 @@ void avdt_ccb_snd_msg(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
     }
 
     /* do we have commands to send?  send next command */
-    avdt_ccb_snd_cmd(p_ccb, NULL);
+    avdt_ccb_snd_cmd(p_ccb, nullptr);
   }
 }
 
@@ -1055,9 +1063,9 @@ void avdt_ccb_chk_reconn(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
     avdt_ccb_cmd_fail(p_ccb, &avdt_ccb_evt);
 
     /* reopen the signaling channel */
-    avdt_ccb_event(p_ccb, AVDT_CCB_UL_OPEN_EVT, NULL);
+    avdt_ccb_event(p_ccb, AVDT_CCB_UL_OPEN_EVT, nullptr);
   } else {
-    avdt_ccb_ll_closed(p_ccb, NULL);
+    avdt_ccb_ll_closed(p_ccb, nullptr);
   }
 }
 
@@ -1124,10 +1132,10 @@ void avdt_ccb_set_disconn(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* p_data) {
  ******************************************************************************/
 void avdt_ccb_do_disconn(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   /* clear any pending commands */
-  avdt_ccb_clear_cmds(p_ccb, NULL);
+  avdt_ccb_clear_cmds(p_ccb, nullptr);
 
   /* close channel */
-  avdt_ccb_chan_close(p_ccb, NULL);
+  avdt_ccb_chan_close(p_ccb, nullptr);
 }
 
 /*******************************************************************************
@@ -1147,7 +1155,7 @@ void avdt_ccb_ll_closed(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   log::verbose("peer {}", p_ccb->peer_addr);
 
   /* clear any pending commands */
-  avdt_ccb_clear_cmds(p_ccb, NULL);
+  avdt_ccb_clear_cmds(p_ccb, nullptr);
 
   /* save callback pointer, bd addr */
   p_cback = p_ccb->p_conn_cback;
@@ -1158,7 +1166,7 @@ void avdt_ccb_ll_closed(AvdtpCcb* p_ccb, tAVDT_CCB_EVT* /* p_data */) {
   uint8_t bta_av_scb_index = p_ccb->BtaAvScbIndex();
 
   /* dealloc ccb */
-  avdt_ccb_dealloc(p_ccb, NULL);
+  avdt_ccb_dealloc(p_ccb, nullptr);
 
   /* call callback */
   if (p_cback) {

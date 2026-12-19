@@ -12,7 +12,7 @@
 #include <memory>
 #include <unordered_map>
 
-#include "gd/storage/config_keys.h"
+#include <bluetooth/storage/config_keys.h>
 #include "hci/le_scanning_interface.h"
 #include "os/handler.h"
 #include "stack/include/gap_api.h"

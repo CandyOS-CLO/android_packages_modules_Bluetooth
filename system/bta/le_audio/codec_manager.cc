@@ -17,6 +17,7 @@
 #include "codec_manager.h"
 
 #include <bluetooth/log.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/string_helpers.h>
 #include <com_android_bluetooth_flags.h>
 
@@ -50,7 +51,6 @@
 #include "le_audio_utils.h"
 #include "le_audio_vendor_codec.h"
 #include "main/shim/entry.h"
-#include "osi/include/properties.h"
 #include "stack/include/btm_client_interface.h"
 #include "stack/include/btm_vendor_types.h"
 #include "stack/include/btm_iso_api_types.h"
@@ -116,19 +116,21 @@ static std::unordered_map<
 struct codec_manager_impl {
 public:
   codec_manager_impl() {
-    offload_enable_ = osi_property_get_bool("ro.bluetooth.leaudio_offload.supported", false) &&
-                      !osi_property_get_bool("persist.bluetooth.leaudio_offload.disabled", false);
+    offload_enable_ =
+            bluetooth::os::GetSystemPropertyBool("ro.bluetooth.leaudio_offload.supported", false) &&
+            !bluetooth::os::GetSystemPropertyBool("persist.bluetooth.leaudio_offload.disabled",
+                                                  false);
     if (offload_enable_ == false) {
       log::info("offload disabled");
       return;
     }
 
     if (!LeAudioHalVerifier::SupportsLeAudioHardwareOffload()) {
-      log::warn("HAL not support hardware offload");
+      log::warn("HAL does not support hardware offload");
       return;
     }
 
-    log::info("LeAudioCodecManagerImpl: configure_data_path for encode");
+    log::debug("LeAudioCodecManagerImpl: configure_data_path for encode");
     ConfigureDataPath(hci_data_direction_t::HOST_TO_CONTROLLER, kIsoDataPathPlatformDefault, {});
 
     uint8_t qll_supported_feat_len = 0;
@@ -146,15 +148,14 @@ public:
     bool is_dynamic_bn_over_qhs = BTM_QBCE_QLL_BN_VARIATION_BY_QHS_RATE(qll_feature_list->as_array);
     bool is_dynamic_ft_change_supported = BTM_QBCE_QLL_FT_CHNAGE(qll_feature_list->as_array);
 
-    if (osi_property_get_bool("persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled",
-                              false)) {
+    if (bluetooth::os::GetSystemPropertyBool(
+                "persist.vendor.qcom.bluetooth.lossless_aptx_adaptive_le.enabled", false)) {
       log::debug("Aptx LE codec enabled at target level");
       is_apx_lossless_le_supported = true;
     }
 
-    char qhs_value[PROPERTY_VALUE_MAX] = "0";
-    osi_property_get("persist.vendor.qcom.bluetooth.qhs_support", qhs_value, "255");
-    uint8_t qhs_support_mask = (uint8_t)atoi(qhs_value);
+    uint8_t qhs_support_mask = static_cast<uint8_t>(bluetooth::os::GetSystemPropertyUint32(
+            "persist.vendor.qcom.bluetooth.qhs_support", 255));
     log::debug("QHS support mask {} ", qhs_support_mask);
     if (qhs_support_mask != 0) {
       log::debug("QHS is enabled on this target");
@@ -180,14 +181,14 @@ public:
                is_enhanced_le_gaming_supported_);
     log::debug("QHS Enabled: {}", is_qhs_enabled_);
 
-    log::info("LeAudioCodecManagerImpl: configure_data_path for decode");
+    log::debug("LeAudioCodecManagerImpl: configure_data_path for decode");
     ConfigureDataPath(hci_data_direction_t::CONTROLLER_TO_HOST, kIsoDataPathPlatformDefault, {});
 
     SetCodecLocation(CodecLocation::ADSP);
   }
 
   void ConfigureDataPath(hci_data_direction_t direction, uint8_t dataPathId,
-                         std::vector<uint8_t> dataPathConfig) const {
+                         const std::vector<uint8_t>& dataPathConfig) const {
     if (!bluetooth::shim::GetController()->IsSupported(
                 bluetooth::hci::OpCode::CONFIGURE_DATA_PATH)) {
       log::warn("Controller does not support config data path command");
@@ -210,18 +211,14 @@ public:
     }
 
     GetInterface().ConfigureDataPath(direction, dataPathId, dataPathConfig);
-    configured_data_path[direction] = std::make_pair<>(dataPathId, dataPathConfig);
+    configured_data_path[direction] = std::make_pair(dataPathId, dataPathConfig);
   }
 
   void start(const std::vector<btle_audio_codec_config_t>& offloading_preference) {
-  offloading_preference_ = offloading_preference;
-  dual_bidirection_swb_supported_ =
-            osi_property_get_bool("bluetooth.leaudio.dual_bidirection_swb.supported", false);
+    offloading_preference_ = offloading_preference;
+    dual_bidirection_swb_supported_ = bluetooth::os::GetSystemPropertyBool(
+            "bluetooth.leaudio.dual_bidirection_swb.supported", false);
     bluetooth::le_audio::AudioSetConfigurationProvider::Initialize(GetCodecLocation());
-    if (!com_android_bluetooth_flags_leaudio_codec_id_support()) {
-      UpdateOffloadCapability(offloading_preference);
-    }
-
     if (IsUsingCodecExtensibility()) {
       codec_provider_info_ =
               audio::le_audio::LeAudioClientInterface::Get()->GetCodecConfigProviderInfo();
@@ -235,9 +232,7 @@ public:
       }
     }
 
-    if (com_android_bluetooth_flags_leaudio_codec_id_support()) {
-      UpdateOffloadCapability(offloading_preference);
-    }
+    UpdateOffloadCapability(offloading_preference);
   }
   ~codec_manager_impl() {
     if (GetCodecLocation() != CodecLocation::HOST) {
@@ -247,6 +242,16 @@ public:
     bluetooth::le_audio::AudioSetConfigurationProvider::Cleanup();
   }
   CodecLocation GetCodecLocation(void) const { return codec_location_; }
+
+  CodecLocation GetBroadcastSinkCodecLocation(void) const {
+    // By default, force software decoding for Broadcast Sink.
+    // Set it to false to allow hardware offload if supported.
+    if (bluetooth::os::GetSystemPropertyBool(
+                "persist.bluetooth.leaudio.broadcast_sink.force_software_decoding", true)) {
+      return CodecLocation::HOST;
+    }
+    return codec_location_;
+  }
 
   std::optional<ProviderInfo> GetCodecConfigProviderInfo(void) const {
     return codec_provider_info_;
@@ -305,9 +310,7 @@ public:
           std::vector<bluetooth::le_audio::btle_audio_codec_config_t>& vec) {
     // handle the non-vendor codecs with Ltv formatted capabilities
     if (!utils::IsCodecUsingLtvFormat(record.codec_id)) {
-      log::warn(
-              "Unknown codec capability format. Unable to report known codec "
-              "parameters.");
+      log::warn("Unknown codec capability format. Unable to report known codec parameters.");
       return;
     }
     log::assert_that(!record.codec_spec_caps.IsEmpty(),
@@ -388,8 +391,11 @@ public:
   void UpdateActiveAudioConfig(
           const types::BidirectionalPair<stream_parameters>& stream_params,
           types::LeAudioCodecId id,
-          std::function<void(const stream_config& config, uint8_t direction)> update_receiver,
-          uint8_t remote_directions_to_update, bool force_update) {
+          const std::function<void(const stream_config& config, uint8_t direction)>&
+                  update_receiver,
+          uint8_t remote_directions_to_update, bool force_update,
+          uint16_t update_packet_sequence_number,
+          std::optional<types::BidirectionalPair<uint16_t>> updated_sdu = std::nullopt) {
     if (GetCodecLocation() != bluetooth::le_audio::types::CodecLocation::ADSP) {
       return;
     }
@@ -416,13 +422,16 @@ public:
       }
 
       auto unicast_cfg = stream_params.get(direction).stream_config;
-      log::debug( ": coding_format = {}, vendor_codec_id = {}",
-                  unicast_cfg.codec_id.coding_format, unicast_cfg.codec_id.vendor_codec_id);
-      log::debug("is_initial: {}, SupportStreamActiveApi: {}",
-            stream_map.is_initial,LeAudioHalVerifier::SupportsStreamActiveApi());
+      // TODO(b/528405090): Review updated_sdu naming and blocks_per_sdu handling consistency.
+      if (updated_sdu.has_value()) {
+        unicast_cfg.octets_per_codec_frame =
+                updated_sdu->get(direction) /
+                std::max<uint8_t>(1, unicast_cfg.codec_frames_blocks_per_sdu);
+        unicast_cfg.is_abr = true;
+      }
       unicast_cfg.stream_map = stream_map.streams_map_target;
       unicast_cfg.codec_id = id;
-
+      unicast_cfg.update_packet_sequence_number = update_packet_sequence_number;
       update_receiver(unicast_cfg, direction);
       stream_map.is_initial = false;
       stream_map.has_changed = false;
@@ -479,7 +488,10 @@ public:
         const auto channel_allocation =
                 AdjustAllocationForOffloader(ase_cfg.codec.GetAudioChannelAllocation());
         bluetooth::le_audio::stream_map_info map_info(stream_handle, channel_allocation, false);
-
+        map_info.address = RawAddress::kEmpty;
+        map_info.address_type = 0;
+        map_info.target_latency = 0;
+        map_info.target_phy = 0;
         map_info.codec_config = ase_cfg.codec;
         config.stream_map.push_back(map_info);
         config.sampling_frequency_hz = ase_cfg.codec.GetSamplingFrequencyHz();
@@ -582,7 +594,7 @@ public:
 
   std::unique_ptr<AudioSetConfiguration> GetLocalCodecConfigurations(
           const CodecManager::UnicastConfigurationRequirements& requirements,
-          CodecManager::UnicastConfigurationProvider provider) const {
+          const CodecManager::UnicastConfigurationProvider& provider) const {
     AudioSetConfigurations configs;
     if (GetCodecLocation() == le_audio::types::CodecLocation::ADSP) {
       log::verbose("Get offload config for the context type: {}",
@@ -656,7 +668,7 @@ public:
         }
         os << "}";
       }
-      log::info("Offload configs for {}", os.str());
+      log::debug("Offload configs for {}", os.str());
     }
   }
 
@@ -665,8 +677,8 @@ public:
       return false;
     }
 
-    auto codec_ext_status =
-            osi_property_get_bool("bluetooth.core.le_audio.codec_extension_aidl.enabled", false);
+    auto codec_ext_status = bluetooth::os::GetSystemPropertyBool(
+            "bluetooth.core.le_audio.codec_extension_aidl.enabled", false);
 
     log::debug("Using codec extensibility AIDL: {}", codec_ext_status);
     return codec_ext_status;
@@ -674,7 +686,7 @@ public:
 
   std::unique_ptr<AudioSetConfiguration> GetCodecConfig(
           const CodecManager::UnicastConfigurationRequirements& requirements,
-          CodecManager::UnicastConfigurationProvider provider) {
+          const CodecManager::UnicastConfigurationProvider& provider) {
     if (IsUsingCodecExtensibility() && unicast_local_source_hal_client) {
       if (unicast_local_source_hal_client == nullptr) {
         log::warn("No HAL client available. Potentially no active device is currently set.");
@@ -698,7 +710,7 @@ public:
   }
 
   void UpdateSupportedBroadcastConfig(const std::vector<AudioSetConfiguration>& adsp_capabilities) {
-    log::info("UpdateSupportedBroadcastConfig");
+    log::debug("UpdateSupportedBroadcastConfig");
 
     for (const auto& adsp_audio_set_conf : adsp_capabilities) {
       if (adsp_audio_set_conf.confs.sink.empty()) {
@@ -731,10 +743,13 @@ public:
       int sample_rate = broadcast_config.sampling_rate;
       int frame_duration = broadcast_config.frame_duration;
 
-      if (osi_property_get_bool("persist.vendor.btstack.bis_qos_config.enabled", true)) {
-        uint8_t rtn = (uint8_t)osi_property_get_int32("persist.vendor.btstack.bis_rtn", 2);
+      if (bluetooth::os::GetSystemPropertyBool(
+              "persist.vendor.btstack.bis_qos_config.enabled", true)) {
+        uint8_t rtn = static_cast<uint8_t>(
+                bluetooth::os::GetSystemPropertyUint32("persist.vendor.btstack.bis_rtn", 2));
         uint16_t max_transport_latency =
-                (uint16_t)osi_property_get_int32("persist.vendor.btstack.transport_latency", 0);
+                static_cast<uint16_t>(bluetooth::os::GetSystemPropertyUint32(
+                        "persist.vendor.btstack.transport_latency", 0));
 
         if (max_transport_latency == 0) {
           switch (frame_duration) {
@@ -767,39 +782,40 @@ public:
                 sample_rate, frame_duration);
       }
 
-      log::info("broadcast_config sampling_rate: {}, {}", broadcast_config.sampling_rate,
-                broadcast_config.stream_map.size() == 1 ? "MONO" : "STEREO");
+      log::debug("broadcast_config sampling_rate: {}, {}", broadcast_config.sampling_rate,
+                 broadcast_config.stream_map.size() == 1 ? "MONO" : "STEREO");
     }
   }
 
   int GetBroadcastTargetConfigByProperty(uint8_t preferred_quality) {
-    char prop_value[PROPERTY_VALUE_MAX] = {0};
-    osi_property_get("persist.vendor.btstack.bis_audio_config_setting", prop_value, "");
+    const std::string prop_value =
+            bluetooth::os::GetSystemProperty("persist.vendor.btstack.bis_audio_config_setting")
+                    .value_or("");
     uint32_t preferred_sampling_rate = -1;
     uint32_t preferred_octets_per_frame = -1;
 
-    if (!strcmp(prop_value, "16_2")) {
+    if (prop_value == "16_2") {
       preferred_sampling_rate = 16000u;
       preferred_octets_per_frame = 40;
-    } else if (!strcmp(prop_value, "24_2")) {
+    } else if (prop_value == "24_2") {
       preferred_sampling_rate = 24000u;
       preferred_octets_per_frame = 60;
-    } else if (!strcmp(prop_value, "48_1")) {
+    } else if (prop_value == "48_1") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 75;
-    } else if (!strcmp(prop_value, "48_2")) {
+    } else if (prop_value == "48_2") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 100;
-    } else if (!strcmp(prop_value, "48_3")) {
+    } else if (prop_value == "48_3") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 90;
-    } else if (!strcmp(prop_value, "48_4")) {
+    } else if (prop_value == "48_4") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 120;
-    } else if (!strcmp(prop_value, "48_5")) {
+    } else if (prop_value == "48_5") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 117;
-    } else if (!strcmp(prop_value, "48_6")) {
+    } else if (prop_value == "48_6") {
       preferred_sampling_rate = 48000u;
       preferred_octets_per_frame = 155;
     } else {
@@ -825,7 +841,7 @@ public:
     return target_config;
   }
 
-  const broadcast_offload_config* GetBroadcastOffloadConfig(uint8_t preferred_quality) {
+  const broadcast_offload_config* GetBroadcastSourceOffloadConfig(uint8_t preferred_quality) {
     if (supported_broadcast_config.empty()) {
       log::error("There is no valid broadcast offload config");
       return nullptr;
@@ -838,18 +854,18 @@ public:
      * If the preferred_quality is STANDARD, the configs ranking is
      * 24_2(sink mandatory) > 16_2(source & sink mandatory)
      */
-    broadcast_target_config = -1;
+    broadcast_source_target_config = -1;
     for (int i = 0; i < (int)supported_broadcast_config.size(); i++) {
       if (preferred_quality == bluetooth::le_audio::QUALITY_STANDARD) {
         if (supported_broadcast_config[i].sampling_rate == 24000u &&
             supported_broadcast_config[i].octets_per_frame == 60) {  // 24_2
-          broadcast_target_config = i;
+          broadcast_source_target_config = i;
           break;
         }
 
         if (supported_broadcast_config[i].sampling_rate == 16000u &&
             supported_broadcast_config[i].octets_per_frame == 40) {  // 16_2
-          broadcast_target_config = i;
+          broadcast_source_target_config = i;
         }
 
         continue;
@@ -858,7 +874,7 @@ public:
       // perferred_quality = bluetooth::le_audio::QUALITY_HIGH
       if (supported_broadcast_config[i].sampling_rate == 48000u &&
           supported_broadcast_config[i].octets_per_frame == 120) {  // 48_4
-        broadcast_target_config = i;
+        broadcast_source_target_config = i;
         break;
       }
 
@@ -868,19 +884,20 @@ public:
            supported_broadcast_config[i].octets_per_frame == 60) ||  // 24_2
           (supported_broadcast_config[i].sampling_rate == 16000u &&
            supported_broadcast_config[i].octets_per_frame == 40)) {  // 16_2
-        if (broadcast_target_config == -1 ||
+        if (broadcast_source_target_config == -1 ||
             (supported_broadcast_config[i].sampling_rate >
-             supported_broadcast_config[broadcast_target_config].sampling_rate)) {
-          broadcast_target_config = i;
+             supported_broadcast_config[broadcast_source_target_config].sampling_rate)) {
+          broadcast_source_target_config = i;
         }
       }
     }
 
-    if (osi_property_get_bool("persist.vendor.btstack.bis_audio_config.enabled", true)) {
-      broadcast_target_config = GetBroadcastTargetConfigByProperty(preferred_quality);
+    if (bluetooth::os::GetSystemPropertyBool("persist.vendor.btstack.bis_audio_config.enabled",
+                                             true)) {
+      broadcast_source_target_config = GetBroadcastTargetConfigByProperty(preferred_quality);
     }
 
-    if (broadcast_target_config == -1) {
+    if (broadcast_source_target_config == -1) {
       log::error("There is no valid broadcast offload config with preferred_quality");
       return nullptr;
     }
@@ -889,26 +906,26 @@ public:
             "stream_map.size(): {}, sampling_rate: {}, frame_duration(us): {}, "
             "octets_per_frame: {}, blocks_per_sdu {}, retransmission_number: {}, "
             "max_transport_latency: {}",
-            supported_broadcast_config[broadcast_target_config].stream_map.size(),
-            supported_broadcast_config[broadcast_target_config].sampling_rate,
-            supported_broadcast_config[broadcast_target_config].frame_duration,
-            supported_broadcast_config[broadcast_target_config].octets_per_frame,
-            (int)supported_broadcast_config[broadcast_target_config].blocks_per_sdu,
-            (int)supported_broadcast_config[broadcast_target_config].retransmission_number,
-            supported_broadcast_config[broadcast_target_config].max_transport_latency);
+            supported_broadcast_config[broadcast_source_target_config].stream_map.size(),
+            supported_broadcast_config[broadcast_source_target_config].sampling_rate,
+            supported_broadcast_config[broadcast_source_target_config].frame_duration,
+            supported_broadcast_config[broadcast_source_target_config].octets_per_frame,
+            (int)supported_broadcast_config[broadcast_source_target_config].blocks_per_sdu,
+            (int)supported_broadcast_config[broadcast_source_target_config].retransmission_number,
+            supported_broadcast_config[broadcast_source_target_config].max_transport_latency);
 
-    return &supported_broadcast_config[broadcast_target_config];
+    return &supported_broadcast_config[broadcast_source_target_config];
   }
 
-  void UpdateBroadcastOffloadConfig(const broadcaster::BroadcastConfiguration& config) {
+  void UpdateBroadcastSourceOffloadConfig(const broadcaster::BroadcastConfiguration& config) {
     if (config.subgroups.empty()) {
-      broadcast_target_config = -1;
+      broadcast_source_target_config = -1;
       return;
     }
 
     // Use the first configuration slot
-    broadcast_target_config = 0;
-    auto& offload_cfg = supported_broadcast_config[broadcast_target_config];
+    broadcast_source_target_config = 0;
+    auto& offload_cfg = supported_broadcast_config[broadcast_source_target_config];
 
     // Note: Currently only a single subgroup offloading is supported
     auto const& subgroup = config.subgroups.at(0);
@@ -924,16 +941,16 @@ public:
             "stream_map.size(): {}, sampling_rate: {}, frame_duration(us): {}, "
             "octets_per_frame: {}, blocks_per_sdu {}, retransmission_number: {}, "
             "max_transport_latency: {}",
-            supported_broadcast_config[broadcast_target_config].stream_map.size(),
-            supported_broadcast_config[broadcast_target_config].sampling_rate,
-            supported_broadcast_config[broadcast_target_config].frame_duration,
-            supported_broadcast_config[broadcast_target_config].octets_per_frame,
-            (int)supported_broadcast_config[broadcast_target_config].blocks_per_sdu,
-            (int)supported_broadcast_config[broadcast_target_config].retransmission_number,
-            supported_broadcast_config[broadcast_target_config].max_transport_latency);
+            supported_broadcast_config[broadcast_source_target_config].stream_map.size(),
+            supported_broadcast_config[broadcast_source_target_config].sampling_rate,
+            supported_broadcast_config[broadcast_source_target_config].frame_duration,
+            supported_broadcast_config[broadcast_source_target_config].octets_per_frame,
+            (int)supported_broadcast_config[broadcast_source_target_config].blocks_per_sdu,
+            (int)supported_broadcast_config[broadcast_source_target_config].retransmission_number,
+            supported_broadcast_config[broadcast_source_target_config].max_transport_latency);
   }
 
-  std::unique_ptr<broadcaster::BroadcastConfiguration> GetBroadcastConfig(
+  std::unique_ptr<broadcaster::BroadcastConfiguration> GetBroadcastSourceConfig(
           const CodecManager::BroadcastConfigurationRequirements& requirements) {
     if (GetCodecLocation() != types::CodecLocation::ADSP) {
       // Get the software supported broadcast configuration
@@ -959,16 +976,14 @@ public:
       auto hal_config = broadcast_local_source_hal_client->GetBroadcastConfig(
               requirements.subgroup_quality, requirements.sink_pacs);
       if (hal_config.has_value()) {
-        UpdateBroadcastOffloadConfig(hal_config.value());
+        UpdateBroadcastSourceOffloadConfig(hal_config.value());
         return std::make_unique<broadcaster::BroadcastConfiguration>(hal_config.value());
       }
 
-      log::debug(
-              "No configuration received from AIDL, fall back to static "
-              "configuration.");
+      log::debug("No configuration received from AIDL, fall back to static configuration.");
     }
 
-    auto offload_config = GetBroadcastOffloadConfig(BIG_audio_quality);
+    auto offload_config = GetBroadcastSourceOffloadConfig(BIG_audio_quality);
     if (offload_config == nullptr) {
       log::error("No Offload configuration supported for quality index: {}.", BIG_audio_quality);
       return nullptr;
@@ -1039,22 +1054,21 @@ public:
 
   void UpdateBroadcastConnHandle(
           const std::vector<uint16_t>& conn_handle,
-          std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>
+          const std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>&
                   update_receiver) {
     if (GetCodecLocation() != le_audio::types::CodecLocation::ADSP) {
       return;
     }
 
-    if (broadcast_target_config == -1 ||
-        broadcast_target_config >= (int)supported_broadcast_config.size()) {
+    if (broadcast_source_target_config == -1 ||
+        broadcast_source_target_config >= (int)supported_broadcast_config.size()) {
       log::error("There is no valid broadcast offload config");
       return;
     }
 
-    auto broadcast_config = supported_broadcast_config[broadcast_target_config];
+    auto broadcast_config = supported_broadcast_config[broadcast_source_target_config];
     log::assert_that(conn_handle.size() == broadcast_config.stream_map.size(),
-                     "assert failed: conn_handle.size() == "
-                     "broadcast_config.stream_map.size()");
+                     "assert failed: conn_handle.size() == broadcast_config.stream_map.size()");
 
     if (broadcast_config.stream_map.size() == LeAudioCodecConfiguration::kChannelNumberStereo) {
       broadcast_config.stream_map[0] = std::pair<uint16_t, uint32_t>{
@@ -1566,8 +1580,7 @@ private:
     }
 
     auto adsp_capabilities = ::bluetooth::audio::le_audio::get_offload_capabilities();
-    if (IsUsingCodecExtensibility() && codec_provider_info_.has_value() &&
-        com_android_bluetooth_flags_leaudio_codec_id_support()) {
+    if (IsUsingCodecExtensibility() && codec_provider_info_.has_value()) {
       storeAdditionalCodecFromProviderInfo(codec_provider_info_.value());
     } else {
       /* Note, this API gives us only LC3 codec.  */
@@ -1592,7 +1605,8 @@ private:
         if (true/*IsAudioSetConfigurationMatched(software_audio_set_conf,
                                            offload_preference_set,
                                            adsp_capabilities)*/) {
-          if (!osi_property_get_bool("persist.vendor.service.bt.adv_transport", false)) {
+          if (!bluetooth::os::GetSystemPropertyBool(
+                  "persist.vendor.service.bt.adv_transport", false)) {
             if (software_audio_set_conf->confs.sink.size() > 0) {
               if (software_audio_set_conf->confs.sink[0].codec.id ==
                   le_audio::types::LeAudioCodecIdAptxLeX) {
@@ -1600,7 +1614,8 @@ private:
               }
             }
           }
-          if (!osi_property_get_bool("persist.bluetooth.leaudio_lex_l_r.enabled", true)){
+          if (!bluetooth::os::GetSystemPropertyBool(
+                  "persist.bluetooth.leaudio_lex_l_r.enabled", true)){
             if (software_audio_set_conf->confs.sink.size() > 0) {
               if (software_audio_set_conf->confs.sink[0].codec.id ==
                   le_audio::types::LeAudioCodecIdAptxLeX) {
@@ -1616,7 +1631,8 @@ private:
                 software_audio_set_conf->confs.source[0].codec.id ==
                         le_audio::types::LeAudioCodecIdAptxLeX) {
               if (ctx_type == types::LeAudioContextType::CONVERSATIONAL &&
-                  !osi_property_get_bool("persist.bluetooth.leaudio_lex_voice.enabled", true)) {
+                  !bluetooth::os::GetSystemPropertyBool(
+                          "persist.bluetooth.leaudio_lex_voice.enabled", true)) {
                 continue;
               }
             }
@@ -1660,7 +1676,7 @@ private:
   std::vector<btle_audio_codec_config_t> offloading_preference_;
   std::vector<btle_audio_codec_config_t> codec_input_capa = {};
   std::vector<btle_audio_codec_config_t> codec_output_capa = {};
-  int broadcast_target_config = -1;
+  int broadcast_source_target_config = -1;
 
   LeAudioSourceAudioHalClient* unicast_local_source_hal_client = nullptr;
   LeAudioSinkAudioHalClient* unicast_local_sink_hal_client = nullptr;
@@ -1769,6 +1785,14 @@ types::CodecLocation CodecManager::GetCodecLocation(void) const {
   return pimpl_->codec_manager_impl_->GetCodecLocation();
 }
 
+types::CodecLocation CodecManager::GetBroadcastSinkCodecLocation(void) const {
+  if (!pimpl_->IsRunning()) {
+    return CodecLocation::HOST;
+  }
+
+  return pimpl_->codec_manager_impl_->GetBroadcastSinkCodecLocation();
+}
+
 std::optional<ProviderInfo> CodecManager::GetCodecConfigProviderInfo(void) const {
   if (!pimpl_->IsRunning()) {
     return std::nullopt;
@@ -1855,11 +1879,14 @@ std::vector<bluetooth::le_audio::btle_audio_codec_config_t> CodecManager::GetRem
 void CodecManager::UpdateActiveAudioConfig(
         const types::BidirectionalPair<stream_parameters>& stream_params,
         types::LeAudioCodecId id,
-        std::function<void(const stream_config& config, uint8_t direction)> update_receiver,
-        uint8_t remote_directions_to_update, bool force_update) {
+        const std::function<void(const stream_config& config, uint8_t direction)>& update_receiver,
+        uint8_t remote_directions_to_update, bool force_update,
+        uint16_t update_packet_sequence_number,
+        std::optional<types::BidirectionalPair<uint16_t>> updated_sdu) {
   if (pimpl_->IsRunning()) {
-    pimpl_->codec_manager_impl_->UpdateActiveAudioConfig(stream_params, id, update_receiver,
-                                                         remote_directions_to_update, force_update);
+    pimpl_->codec_manager_impl_->UpdateActiveAudioConfig(
+            stream_params, id, update_receiver, remote_directions_to_update, force_update,
+            update_packet_sequence_number, updated_sdu);
   }
 }
 
@@ -1884,7 +1911,7 @@ bool CodecManager::UpdateActiveBroadcastAudioHalClient(
 
 std::unique_ptr<AudioSetConfiguration> CodecManager::GetCodecConfig(
         const CodecManager::UnicastConfigurationRequirements& requirements,
-        CodecManager::UnicastConfigurationProvider provider) {
+        const CodecManager::UnicastConfigurationProvider& provider) {
   if (pimpl_->IsRunning()) {
     return pimpl_->codec_manager_impl_->GetCodecConfig(requirements, provider);
   }
@@ -1914,10 +1941,10 @@ bool CodecManager::CheckCodecConfigIsDualBiDirSwb(
   return false;
 }
 
-std::unique_ptr<broadcaster::BroadcastConfiguration> CodecManager::GetBroadcastConfig(
+std::unique_ptr<broadcaster::BroadcastConfiguration> CodecManager::GetBroadcastSourceConfig(
         const CodecManager::BroadcastConfigurationRequirements& requirements) const {
   if (pimpl_->IsRunning()) {
-    return pimpl_->codec_manager_impl_->GetBroadcastConfig(requirements);
+    return pimpl_->codec_manager_impl_->GetBroadcastSourceConfig(requirements);
   }
 
   return nullptr;
@@ -1925,7 +1952,7 @@ std::unique_ptr<broadcaster::BroadcastConfiguration> CodecManager::GetBroadcastC
 
 void CodecManager::UpdateBroadcastConnHandle(
         const std::vector<uint16_t>& conn_handle,
-        std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>
+        const std::function<void(const ::bluetooth::le_audio::broadcast_offload_config& config)>&
                 update_receiver) {
   if (pimpl_->IsRunning()) {
     return pimpl_->codec_manager_impl_->UpdateBroadcastConnHandle(conn_handle, update_receiver);
@@ -1955,7 +1982,7 @@ bool CodecManager::IsUsingCodecExtensibility() const {
 }
 
 void CodecManager::ConfigureDataPath(hci_data_direction_t direction, uint8_t dataPathId,
-                                     std::vector<uint8_t> dataPathConfig) const {
+                                     const std::vector<uint8_t>& dataPathConfig) const {
   if (pimpl_->IsRunning()) {
     pimpl_->codec_manager_impl_->ConfigureDataPath(direction, dataPathId, dataPathConfig);
   }

@@ -55,6 +55,8 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE
 #include "a2dp_encoding.h"
 
 #include "stack/include/a2dp_vendor.h"
+#include <base/logging.h>
+#include <bluetooth/sysprop.h>
 #include <bluetooth/types/address.h>
 
 #include "stack/include/a2dp_aac.h"
@@ -68,8 +70,9 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE
 #include "btif/include/btif_av.h"
 #include "btif/include/btif_av_co.h"
 #include "btif/include/btif_hf.h"
+#include "btif/include/core_callbacks.h"
+#include "btif/include/stack_manager.h"
 #include "client_interface.h"
-#include "osi/include/properties.h"
 #include "stack/include/btm_client_interface.h"
 #include "stack/include/btm_vendor_types.h"
 
@@ -1219,7 +1222,8 @@ bool is_hal_2_0_enabled() {
 // Checking if new bluetooth_audio is supported
 bool is_hal_2_0_supported() {
   if (!is_configured) {
-    btaudio_a2dp_supported = osi_property_get_bool(BLUETOOTH_AUDIO_PROP_ENABLED, true);
+    btaudio_a2dp_supported =
+            bluetooth::os::GetSystemPropertyBool(BLUETOOTH_AUDIO_PROP_ENABLED, true);
     is_configured = true;
   }
   return btaudio_a2dp_supported;
@@ -1247,7 +1251,7 @@ static bool is_qti_hal_enabled = false;
 
 // Fall back to software encoding as QTI HIDL HAL lacks LHDCv5 offload support.
 static bool use_hw_a2dp_offload() {
-  if (!btif_av_is_a2dp_offload_enabled()) {
+  if (!GetInterfaceToProfiles()->config->isA2DPOffloadEnabled()) {
     return false;
   }
 
