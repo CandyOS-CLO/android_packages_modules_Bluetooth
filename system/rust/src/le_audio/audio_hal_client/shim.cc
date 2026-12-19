@@ -69,6 +69,9 @@ void SourceAudioHalClientCallbacksShim::OnAudioSuspend() { callbacks_->OnAudioSu
 
 void SourceAudioHalClientCallbacksShim::OnAudioResume() { callbacks_->OnAudioResume(); }
 
+// The Rust stack has no audio server restart handling.
+void SourceAudioHalClientCallbacksShim::OnAudioServerRestart() {}
+
 // TODO: b/462902001 - Implement playback_track_metadata_v7 in Rust.
 void SourceAudioHalClientCallbacksShim::OnAudioMetadataUpdate(
         const std::vector<playback_track_metadata_v7>& /*source_metadata*/, DsaMode dsa_mode) {

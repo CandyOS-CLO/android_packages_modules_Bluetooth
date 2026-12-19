@@ -83,6 +83,7 @@ public:
   void OnAudioDataReady(const std::vector<uint8_t>& data) override;
   void OnAudioSuspend() override;
   void OnAudioResume() override;
+  void OnAudioServerRestart() override;
   void OnAudioMetadataUpdate(const std::vector<playback_track_metadata_v7>& source_metadata,
                              DsaMode dsa_mode) override;
 
